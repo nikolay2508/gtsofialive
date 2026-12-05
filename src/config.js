@@ -13,5 +13,5 @@ window.GTSOFIA_LIVEMAP_CONFIG = {
   refreshStaleAfterMs: 120_000,
   reconnectDelayMs: 2_500,
   mapCenter: [42.6977, 23.3219],
-  mapZoom: 13
+  mapZoom: 14
 };

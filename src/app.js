@@ -3,7 +3,7 @@
 
   const CONFIG = window.GTSOFIA_LIVEMAP_CONFIG || {};
   const SOFIA_CENTER = CONFIG.mapCenter || [42.6977, 23.3219];
-  const SOFIA_ZOOM = CONFIG.mapZoom || 13;
+  const SOFIA_ZOOM = CONFIG.mapZoom || 14;
   const STALE_AFTER = CONFIG.refreshStaleAfterMs || 120_000;
   const STALE_AFTER_SECONDS = STALE_AFTER / 1000;
   const RECONNECT_DELAY = CONFIG.reconnectDelayMs || 2500;
@@ -41,6 +41,7 @@
     source: 'gtfs',
     view: 'vehicles',
     unexpectedOnly: false,
+    doubleDeckerOnly: false,
     selectedRoute: 'all',
     query: '',
     showStops: false,
@@ -1351,6 +1352,29 @@
     return null;
   }
 
+  function getVehicleModel(vehicle) {
+    const inventory = cleanValue(vehicle.shortInventory || vehicle.inventory);
+    const modelApi = window.GTSOFIA_VEHICLE_MODELS;
+    if (!inventory || !modelApi?.get_vehicle_model) return null;
+
+    try {
+      return modelApi.get_vehicle_model({
+        ...(vehicle.raw || {}),
+        type: vehicle.type,
+        inv_number: inventory,
+        cgm_id: String(vehicle.cgmId ?? vehicle.raw?.cgm_id ?? '')
+      });
+    } catch (error) {
+      console.warn('Не успяхме да определим модела на превозното средство.', error);
+      return null;
+    }
+  }
+
+  function isDoubleDeckerVehicle(vehicle) {
+    const model = getVehicleModel(vehicle);
+    return Array.isArray(model?.extras) && model.extras.includes('double_decker');
+  }
+
   function isVehicleExpectedOnLine(vehicle) {
     if (!state.expectedModelRules.length || !state.depotRules.length) return true;
     const lineRef = normaliseRef(vehicle.routeRef);
@@ -1361,21 +1385,9 @@
     if (!line) return true;
 
     const inventory = cleanValue(vehicle.shortInventory || vehicle.inventory);
-    const modelApi = window.GTSOFIA_VEHICLE_MODELS;
-    if (!inventory || !modelApi?.get_vehicle_model) return true;
+    const model = getVehicleModel(vehicle);
+    if (!inventory || !model) return true;
 
-    let model;
-    try {
-      model = modelApi.get_vehicle_model({
-        ...(vehicle.raw || {}),
-        type: vehicle.type,
-        inv_number: inventory,
-        cgm_id: String(vehicle.cgmId ?? vehicle.raw?.cgm_id ?? '')
-      });
-    } catch (error) {
-      console.warn('Не успяхме да определим модела при проверката на линията.', error);
-      return true;
-    }
     const depot = depotForExpectedVehicle(vehicle, inventory);
     // Avoid a false warning when the model or depot cannot be identified.
     if (!model || !depot) return true;
@@ -1496,6 +1508,9 @@
     if (state.unexpectedOnly) {
       vehicles = vehicles.filter((vehicle) => !isVehicleExpectedOnLine(vehicle));
     }
+    if (state.doubleDeckerOnly) {
+      vehicles = vehicles.filter(isDoubleDeckerVehicle);
+    }
     vehicles.sort(cmpVehicles);
 
     const count = $('result-count');
@@ -1504,14 +1519,18 @@
     if (!vehicles.length) {
       const title = state.vehicles.size === 0
         ? 'Изчакваме първите позиции'
-        : state.unexpectedOnly
-          ? 'Няма необичайни превозни средства'
-          : 'Няма съвпадения';
+        : state.doubleDeckerOnly
+          ? 'Няма двуетажни превозни средства'
+          : state.unexpectedOnly
+            ? 'Няма необичайни превозни средства'
+            : 'Няма съвпадения';
       const description = state.vehicles.size === 0
         ? 'Когато live източникът подаде позиции, те ще се появят тук.'
-        : state.unexpectedOnly
-          ? 'Сред текущите позиции няма превозни средства, отбелязани като необичайни.'
-          : 'Промени избраната линия или търсенето, или изчисти филтрите.';
+        : state.doubleDeckerOnly
+          ? 'Сред текущите позиции няма разпознати двуетажни превозни средства.'
+          : state.unexpectedOnly
+            ? 'Сред текущите позиции няма превозни средства, отбелязани като необичайни.'
+            : 'Промени избраната линия или търсенето, или изчисти филтрите.';
       list.innerHTML = `<div class="empty-state"><strong>${escapeHTML(title)}</strong><p>${escapeHTML(description)}</p></div>`;
       return;
     }
@@ -2044,6 +2063,10 @@
       state.unexpectedOnly = Boolean(event.target.checked);
       renderVehicleList();
     });
+    $('double-decker-only')?.addEventListener('change', (event) => {
+      state.doubleDeckerOnly = Boolean(event.target.checked);
+      renderVehicleList();
+    });
     const workspace = document.querySelector('.workspace');
     const sidebarToggle = $('map-sidebar-toggle');
     const setSidebarOpen = (open) => {
@@ -2158,7 +2181,9 @@
       state.selectedRoute = 'all';
       state.query = '';
       state.unexpectedOnly = false;
+      state.doubleDeckerOnly = false;
       if ($('unexpected-only')) $('unexpected-only').checked = false;
+      if ($('double-decker-only')) $('double-decker-only').checked = false;
       syncLinePickerSelection();
       if ($('search-input')) $('search-input').value = '';
       clearSelectedVehicleRoute();
