@@ -174,54 +174,56 @@ kbd { white-space: nowrap; border: 1px solid var(--border); background: var(--su
 .map-credit { position: absolute; left: 12px; bottom: 4px; z-index: 400; padding: 3px 5px; border-radius: 4px; background: rgba(255,255,255,.7); color: var(--muted); font-size: 9px; pointer-events: auto; }
 .map-credit a { text-decoration: none; }
 
-.vehicle-marker-wrap { display: flex; align-items: center; justify-content: center; background: transparent; border: 0; }
+.vehicle-marker-wrap { display: block; align-items: initial; justify-content: initial; background: transparent; border: 0; overflow: visible; }
 .vehicle-pin {
-  --line-color: #111827;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
+  --vehicle-color: #111827;
+  position: relative;
+  display: block;
   box-sizing: border-box;
-  width: var(--marker-width, 58px);
-  height: 26px;
-  padding: 0 6px;
-  overflow: hidden;
-  border: 1.5px solid rgba(255,255,255,.98);
-  border-radius: 7px;
-  background: var(--line-color);
-  color: #fff;
-  box-shadow: 0 2px 5px rgba(17,24,39,.3);
+  width: var(--marker-width, 46px);
+  height: 46px;
+  overflow: visible;
+  transform: rotate(var(--bearing, 0deg));
+  transform-origin: 50% 1px;
   white-space: nowrap;
 }
-.vehicle-direction-arrow {
+.vehicle-pin-shape {
+  position: absolute;
+  inset: 0;
   display: block;
-  flex: 0 0 11px;
-  width: 11px;
-  height: 14px;
+  width: 100%;
+  height: 100%;
   overflow: visible;
-  fill: #fff;
-  transform: rotate(var(--bearing, 0deg));
-  transform-box: fill-box;
-  transform-origin: 50% 50%;
+  filter: drop-shadow(0 2px 3px rgba(17,24,39,.38));
 }
-.vehicle-type-icon {
-  display: block;
-  flex: 0 0 15px;
-  width: 15px;
-  height: 15px;
-  object-fit: contain;
-  filter: brightness(0) invert(1);
+.vehicle-pin-shape path {
+  fill: var(--vehicle-color);
+  stroke: rgba(255,255,255,.98);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
 }
 .vehicle-pin .vehicle-label {
-  display: block;
+  position: absolute;
+  top: 22px;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   min-width: 0;
-  padding: 0;
-  color: #fff;
-  font-size: 11px;
+  min-height: 14px;
+  padding: 0 3px;
+  box-sizing: border-box;
+  color: var(--label-color, #fff);
+  font-size: 12px;
   line-height: 1;
   font-weight: 800;
   text-align: center;
   white-space: nowrap;
+  text-shadow: 0 1px 1px rgba(0,0,0,.12);
+  transform: rotate(calc(0deg - var(--bearing, 0deg)));
+  transform-origin: center;
 }
 .vehicle-pin.inactive { opacity: .76; }
 .vehicle-popup { min-width: 205px; padding: 2px 1px; }

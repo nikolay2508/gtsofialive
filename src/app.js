@@ -1297,22 +1297,37 @@
     return routeColor(route, vehicle.routeRef, vehicle.type);
   }
 
+  function vehicleMarkerTextColor(backgroundColor) {
+    const hex = String(backgroundColor || '').replace('#', '').trim();
+    if (!/^[0-9a-f]{6}$/i.test(hex)) return '#FFFFFF';
+    const channels = [0, 2, 4].map((index) => parseInt(hex.slice(index, index + 2), 16) / 255);
+    const linear = channels.map((channel) => channel <= 0.04045
+      ? channel / 12.92
+      : ((channel + 0.055) / 1.055) ** 2.4);
+    const luminance = 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+    return luminance > 0.19 ? '#111827' : '#FFFFFF';
+  }
+
   function vehicleIcon(vehicle) {
-    const color = getVehicleColor(vehicle);
+    // Vehicle markers use the transport type palette, not the route's individual color.
+    const color = TYPE_COLORS[vehicle.type] || TYPE_COLORS.other;
     const label = cleanValue(vehicle.routeRef) || '—';
     const age = Date.now() / 1000 - (vehicle.timestamp || 0);
     const inactiveClass = age > 60 ? ' inactive' : '';
     const rawBearing = Number.isFinite(vehicle.bearing) ? vehicle.bearing : 0;
     const bearing = ((rawBearing % 360) + 360) % 360;
-    const iconPath = transportIconPath(vehicle.type, vehicle.routeRef);
-    // Keep the marker compact while allowing longer route identifiers to fit.
-    const markerWidth = Math.max(58, Math.min(82, 50 + label.length * 7));
+    const markerWidth = Math.max(46, Math.min(64, 30 + label.length * 8));
+    const centerX = markerWidth / 2;
+    const curveRadius = (markerWidth - 4) / 2;
+    const pinPath = `M ${centerX} 1 C ${centerX - 3} 8 2 19 2 29 A ${curveRadius} 16 0 1 0 ${markerWidth - 2} 29 C ${markerWidth - 2} 19 ${centerX + 3} 8 ${centerX} 1 Z`;
+    const labelColor = vehicleMarkerTextColor(color);
     return L.divIcon({
       className: 'vehicle-marker-wrap',
-      html: `<span class="vehicle-pin${inactiveClass}" style="--line-color:${escapeHTML(color)};--bearing:${bearing}deg;--marker-width:${markerWidth}px"><svg class="vehicle-direction-arrow" viewBox="0 0 16 18" aria-hidden="true"><path d="M8 1 1.5 8h4.2v9h4.6V8h4.2L8 1Z"/></svg><img class="vehicle-type-icon" src="./${iconPath}" alt="" aria-hidden="true"><span class="vehicle-label">${escapeHTML(label)}</span></span>`,
-      iconSize: [markerWidth, 28],
-      iconAnchor: [markerWidth / 2, 14],
-      popupAnchor: [0, -17]
+      html: `<span class="vehicle-pin${inactiveClass}" style="--vehicle-color:${escapeHTML(color)};--bearing:${bearing}deg;--marker-width:${markerWidth}px;--label-color:${labelColor}"><svg class="vehicle-pin-shape" viewBox="0 0 ${markerWidth} 46" aria-hidden="true"><path d="${pinPath}"/></svg><span class="vehicle-label">${escapeHTML(label)}</span></span>`,
+      iconSize: [markerWidth, 46],
+      // The pointed end stays fixed on the vehicle while the drop rotates around it.
+      iconAnchor: [markerWidth / 2, 1],
+      popupAnchor: [0, -43]
     });
   }
 
