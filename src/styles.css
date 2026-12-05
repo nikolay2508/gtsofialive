@@ -181,10 +181,10 @@ kbd { white-space: nowrap; border: 1px solid var(--border); background: var(--su
   display: block;
   box-sizing: border-box;
   width: var(--marker-width, 46px);
-  height: 46px;
+  height: var(--marker-height, 34px);
   overflow: visible;
-  transform: rotate(var(--bearing, 0deg));
-  transform-origin: 50% 1px;
+  transform: rotate(var(--rotation, -110deg));
+  transform-origin: var(--tip-x, 45px) var(--tip-y, 28px);
   white-space: nowrap;
 }
 .vehicle-pin-shape {
@@ -194,35 +194,34 @@ kbd { white-space: nowrap; border: 1px solid var(--border); background: var(--su
   width: 100%;
   height: 100%;
   overflow: visible;
-  filter: drop-shadow(0 2px 3px rgba(17,24,39,.38));
+  filter: drop-shadow(0 1px 2px rgba(17,24,39,.35));
 }
 .vehicle-pin-shape path {
   fill: var(--vehicle-color);
-  stroke: rgba(255,255,255,.98);
-  stroke-width: 2.5;
+  stroke: #202020;
+  stroke-width: 1.5;
   stroke-linejoin: round;
   vector-effect: non-scaling-stroke;
 }
 .vehicle-pin .vehicle-label {
   position: absolute;
-  top: 22px;
-  left: 0;
-  right: 0;
+  top: 1px;
+  left: 1px;
+  width: var(--body-size, 32px);
+  height: var(--body-size, 32px);
   display: flex;
   align-items: center;
   justify-content: center;
-  min-width: 0;
-  min-height: 14px;
-  padding: 0 3px;
   box-sizing: border-box;
-  color: var(--label-color, #fff);
-  font-size: 12px;
+  color: #fff;
+  font-size: var(--label-font-size, 13px);
   line-height: 1;
   font-weight: 800;
   text-align: center;
   white-space: nowrap;
-  text-shadow: 0 1px 1px rgba(0,0,0,.12);
-  transform: rotate(calc(0deg - var(--bearing, 0deg)));
+  -webkit-text-stroke: .25px rgba(0,0,0,.45);
+  text-shadow: 0 1px 1px rgba(0,0,0,.18);
+  transform: rotate(calc(0deg - var(--rotation, -110deg)));
   transform-origin: center;
 }
 .vehicle-pin.inactive { opacity: .76; }

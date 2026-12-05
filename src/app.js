@@ -9,7 +9,7 @@
   const RECONNECT_DELAY = CONFIG.reconnectDelayMs || 2500;
   const MIN_ACTIVE_SPEED = Number(CONFIG.minActiveSpeed) || 3;
   const TYPE_NAMES = { bus: 'Автобус', tram: 'Трамвай', trolley: 'Тролей', other: 'Транспорт' };
-  const TYPE_COLORS = { bus: '#BE1E2D', tram: '#F7941D', trolley: '#27AAE1', other: '#111827' };
+  const TYPE_COLORS = { bus: '#BE1E2D', tram: '#F7941D', trolley: '#27AAE1', metro: '#1C75BC', other: '#111827' };
   const METRO_LINE_COLORS = { M1: '#EB2227', M2: '#1C75BC', M3: '#39B54A', M4: '#FFDE17' };
 
   const state = {
@@ -1309,25 +1309,45 @@
   }
 
   function vehicleIcon(vehicle) {
-    // Vehicle markers use the transport type palette, not the route's individual color.
+    // Directional marker: round label body with a short pointed nose, like the supplied reference.
+    // Its fill follows the transport mode palette (not the individual route color).
     const color = TYPE_COLORS[vehicle.type] || TYPE_COLORS.other;
     const label = cleanValue(vehicle.routeRef) || '—';
     const age = Date.now() / 1000 - (vehicle.timestamp || 0);
     const inactiveClass = age > 60 ? ' inactive' : '';
     const rawBearing = Number.isFinite(vehicle.bearing) ? vehicle.bearing : 0;
     const bearing = ((rawBearing % 360) + 360) % 360;
-    const markerWidth = Math.max(46, Math.min(64, 30 + label.length * 8));
-    const centerX = markerWidth / 2;
-    const curveRadius = (markerWidth - 4) / 2;
-    const pinPath = `M ${centerX} 1 C ${centerX - 3} 8 2 19 2 29 A ${curveRadius} 16 0 1 0 ${markerWidth - 2} 29 C ${markerWidth - 2} 19 ${centerX + 3} 8 ${centerX} 1 Z`;
-    const labelColor = vehicleMarkerTextColor(color);
+
+    // Keep short route labels compact, while allowing room for longer labels such as 12ТМ.
+    const bodySize = Math.max(32, Math.min(42, 24 + label.length * 4));
+    const markerWidth = bodySize + 14;
+    const markerHeight = bodySize + 2;
+    const centerX = bodySize / 2 + 1;
+    const centerY = bodySize / 2 + 1;
+    const radius = bodySize / 2;
+    const tipX = markerWidth - 1;
+    const tipY = centerY + radius * 0.8;
+    const tipAngle = Math.atan2(tipY - centerY, tipX - centerX) * 180 / Math.PI;
+
+    // Compass bearing is clockwise from north; the unrotated SVG nose points right and slightly down.
+    const rotation = bearing - 90 - tipAngle;
+    const pinPath = [
+      `M ${centerX} 1`,
+      `C ${centerX + radius * 0.9} 1 ${bodySize + 2} ${centerY - radius * 0.48} ${bodySize + 2} ${centerY}`,
+      `L ${tipX} ${tipY}`,
+      `L ${centerX + radius * 0.62} ${markerHeight - 1}`,
+      `C ${centerX + radius * 0.2} ${markerHeight + 1} 1 ${centerY + radius * 0.55} 1 ${centerY}`,
+      `C 1 ${centerY - radius * 0.55} ${centerX - radius * 0.45} 1 ${centerX} 1 Z`
+    ].join(' ');
+    const labelFontSize = Math.max(10, Math.min(13, 14 - Math.max(0, label.length - 1) * 0.8));
+
     return L.divIcon({
       className: 'vehicle-marker-wrap',
-      html: `<span class="vehicle-pin${inactiveClass}" style="--vehicle-color:${escapeHTML(color)};--bearing:${bearing}deg;--marker-width:${markerWidth}px;--label-color:${labelColor}"><svg class="vehicle-pin-shape" viewBox="0 0 ${markerWidth} 46" aria-hidden="true"><path d="${pinPath}"/></svg><span class="vehicle-label">${escapeHTML(label)}</span></span>`,
-      iconSize: [markerWidth, 46],
-      // The pointed end stays fixed on the vehicle while the drop rotates around it.
-      iconAnchor: [markerWidth / 2, 1],
-      popupAnchor: [0, -43]
+      html: `<span class="vehicle-pin${inactiveClass}" style="--vehicle-color:${escapeHTML(color)};--rotation:${rotation}deg;--marker-width:${markerWidth}px;--marker-height:${markerHeight}px;--body-size:${bodySize}px;--tip-x:${tipX}px;--tip-y:${tipY}px;--label-font-size:${labelFontSize}px"><svg class="vehicle-pin-shape" viewBox="0 0 ${markerWidth} ${markerHeight}" aria-hidden="true"><path d="${pinPath}"/></svg><span class="vehicle-label">${escapeHTML(label)}</span></span>`,
+      iconSize: [markerWidth, markerHeight],
+      // Anchor the pointed nose to the live vehicle coordinates as the marker rotates.
+      iconAnchor: [tipX, tipY],
+      popupAnchor: [0, -Math.round(markerHeight)]
     });
   }
 
