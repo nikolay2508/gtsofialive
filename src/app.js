@@ -3,7 +3,7 @@
 
   const CONFIG = window.GTSOFIA_LIVEMAP_CONFIG || {};
   const SOFIA_CENTER = CONFIG.mapCenter || [42.6977, 23.3219];
-  const SOFIA_ZOOM = CONFIG.mapZoom || 14;
+  const SOFIA_ZOOM = CONFIG.mapZoom || 15;
   const STALE_AFTER = CONFIG.refreshStaleAfterMs || 120_000;
   const STALE_AFTER_SECONDS = STALE_AFTER / 1000;
   const RECONNECT_DELAY = CONFIG.reconnectDelayMs || 2500;
@@ -1299,17 +1299,20 @@
 
   function vehicleIcon(vehicle) {
     const color = getVehicleColor(vehicle);
-    const label = vehicle.routeRef || '—';
+    const label = cleanValue(vehicle.routeRef) || '—';
     const age = Date.now() / 1000 - (vehicle.timestamp || 0);
     const inactiveClass = age > 60 ? ' inactive' : '';
-    const bearing = Number.isFinite(vehicle.bearing) ? vehicle.bearing : 0;
-    const isMobile = (window.innerWidth || 1024) <= 760;
+    const rawBearing = Number.isFinite(vehicle.bearing) ? vehicle.bearing : 0;
+    const bearing = ((rawBearing % 360) + 360) % 360;
+    const iconPath = transportIconPath(vehicle.type, vehicle.routeRef);
+    // Keep the marker compact while allowing longer route identifiers to fit.
+    const markerWidth = Math.max(58, Math.min(82, 50 + label.length * 7));
     return L.divIcon({
       className: 'vehicle-marker-wrap',
-      html: `<span class="vehicle-pin${inactiveClass}" style="--line-color:${escapeHTML(color)};--bearing:${bearing}deg"><span class="vehicle-label">${escapeHTML(label)}</span></span>`,
-      iconSize: isMobile ? [30, 33] : [40, 43],
-      iconAnchor: isMobile ? [14, 17] : [19, 22],
-      popupAnchor: [0, isMobile ? -16 : -20]
+      html: `<span class="vehicle-pin${inactiveClass}" style="--line-color:${escapeHTML(color)};--bearing:${bearing}deg;--marker-width:${markerWidth}px"><svg class="vehicle-direction-arrow" viewBox="0 0 16 18" aria-hidden="true"><path d="M8 1 1.5 8h4.2v9h4.6V8h4.2L8 1Z"/></svg><img class="vehicle-type-icon" src="./${iconPath}" alt="" aria-hidden="true"><span class="vehicle-label">${escapeHTML(label)}</span></span>`,
+      iconSize: [markerWidth, 28],
+      iconAnchor: [markerWidth / 2, 14],
+      popupAnchor: [0, -17]
     });
   }
 
