@@ -3,7 +3,7 @@
 
   const CONFIG = window.GTSOFIA_LIVEMAP_CONFIG || {};
   const SOFIA_CENTER = CONFIG.mapCenter || [42.6977, 23.3219];
-  const SOFIA_ZOOM = CONFIG.mapZoom || 15;
+  const SOFIA_ZOOM = CONFIG.mapZoom || 13;
   const STALE_AFTER = CONFIG.refreshStaleAfterMs || 120_000;
   const STALE_AFTER_SECONDS = STALE_AFTER / 1000;
   const RECONNECT_DELAY = CONFIG.reconnectDelayMs || 2500;
@@ -69,6 +69,11 @@
       if (cleaned) return cleaned;
     }
     return '';
+  };
+  const normaliseBearing = (value) => {
+    if (value === null || value === undefined || String(value).trim() === '') return null;
+    const number = Number(value);
+    return Number.isFinite(number) ? ((number % 360) + 360) % 360 : null;
   };
   const hasOwnAny = (object, keys) => keys.some((key) => Object.prototype.hasOwnProperty.call(object || {}, key));
   const lineOverrides = () => state.data?.lineOverrides || [];
@@ -385,11 +390,20 @@
     const rawDirectionId = firstClean(raw.direction_id, raw.directionId, raw.direction_key, raw.directionKey, raw.route_direction_id, raw.routeDirectionId,
       /^D\d+$/i.test(directDirectionText) ? directDirectionText : '');
     let modelName = null;
+    let isDoubleDecker = null;
     const modelApi = window.GTSOFIA_VEHICLE_MODELS;
     if (modelApi && shortInventory && ['bus', 'tram', 'trolley'].includes(type)) {
       try {
-        modelName = modelApi.get_vehicle_model_name({ type, inv_number: shortInventory, cgm_id: firstClean(raw.cgm_id, raw.vehicle_id, raw.vehicleId, raw.id, rawId) }) || null;
+        const modelInput = {
+          ...raw,
+          type,
+          inv_number: shortInventory,
+          cgm_id: firstClean(raw.cgm_id, raw.vehicle_id, raw.vehicleId, raw.id, rawId)
+        };
+        const model = modelApi.get_vehicle_model?.(modelInput) || null;
+        modelName = modelApi.get_vehicle_model_name(modelInput) || null;
         if (modelName === 'Неизвестен модел') modelName = null;
+        if (model) isDoubleDecker = Array.isArray(model.extras) && model.extras.includes('double_decker');
       } catch (error) {
         console.warn('Не успяхме да определим модела на превозното средство:', error);
       }
@@ -417,9 +431,11 @@
       occupancy: raw.occupancy ?? null,
       scheduledTime: raw.scheduled_time ?? raw.scheduledTime ?? null,
       delay: hasFinite(raw.delay) ? Number(raw.delay) : null,
-      bearing: hasFinite(raw.bearing) ? Number(raw.bearing) : null,
+      bearing: hasFinite(raw.bearing ?? raw.heading ?? raw.course ?? raw.azimuth)
+        ? normaliseBearing(raw.bearing ?? raw.heading ?? raw.course ?? raw.azimuth) : null,
       color,
       modelName,
+      isDoubleDecker,
       hasRouteIdField,
       hasRouteRefField,
       hasRouteAssignmentField,
@@ -591,7 +607,12 @@
       merged.type = previous.type;
     }
     const identityChanged = Boolean(incoming.inventory && previous.inventory && incoming.inventory !== previous.inventory);
-    if ((incoming.modelName === 'Неизвестен модел' || incoming.modelName === null) && !identityChanged) merged.modelName = previous.modelName;
+    if ((incoming.modelName === 'Неизвестен модел' || incoming.modelName === null) && !identityChanged) {
+      merged.modelName = previous.modelName;
+      if (incoming.isDoubleDecker === null || incoming.isDoubleDecker === undefined) {
+        merged.isDoubleDecker = previous.isDoubleDecker;
+      }
+    }
     if (!incoming.hasSourceTimestamp && previous.hasSourceTimestamp) {
       merged.timestamp = previous.timestamp;
       merged.hasSourceTimestamp = true;
@@ -603,11 +624,17 @@
     // #111827 forward merely because one snapshot omitted/emptied its metadata.
     merged.color = vehicleRouteColor(merged);
 
-    if (Number(merged.speed) >= MIN_ACTIVE_SPEED) {
-      merged.bearing = oldLat === newLat && oldLon === newLon ? 0 : calculateBearing(previous.coords, incoming.coords);
-    } else {
-      merged.bearing = 0;
-    }
+    // Prefer the live feed's compass heading (0° = north). If the feed omits
+    // it, derive a heading from the last position change; when the vehicle is
+    // stationary, keep the previous known direction instead of resetting to 0°.
+    const sourceBearing = normaliseBearing(incoming.bearing);
+    const positionDistance = distanceMetersBetween(previous.coords, incoming.coords);
+    const movementBearing = positionDistance >= 1.5
+      ? normaliseBearing(calculateBearing(previous.coords, incoming.coords))
+      : null;
+    if (sourceBearing !== null) merged.bearing = sourceBearing;
+    else if (movementBearing !== null) merged.bearing = movementBearing;
+    else merged.bearing = normaliseBearing(previous.bearing) ?? 0;
 
     const distance = distanceMetersBetween(visualStart, incoming.coords);
     merged.motionFrom = [...visualStart];
@@ -1297,57 +1324,31 @@
     return routeColor(route, vehicle.routeRef, vehicle.type);
   }
 
-  function vehicleMarkerTextColor(backgroundColor) {
-    const hex = String(backgroundColor || '').replace('#', '').trim();
-    if (!/^[0-9a-f]{6}$/i.test(hex)) return '#FFFFFF';
-    const channels = [0, 2, 4].map((index) => parseInt(hex.slice(index, index + 2), 16) / 255);
-    const linear = channels.map((channel) => channel <= 0.04045
-      ? channel / 12.92
-      : ((channel + 0.055) / 1.055) ** 2.4);
-    const luminance = 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
-    return luminance > 0.19 ? '#111827' : '#FFFFFF';
-  }
-
   function vehicleIcon(vehicle) {
-    // Directional marker: round label body with a short pointed nose, like the supplied reference.
-    // Its fill follows the transport mode palette (not the individual route color).
-    const color = TYPE_COLORS[vehicle.type] || TYPE_COLORS.other;
+    // Sideways rounded teardrop: the round end is centred on the vehicle
+    // coordinate, while the pointed nose projects in the direction of travel.
+    // The route number counter-rotates to stay readable.
+    const color = TYPE_COLORS[normaliseTransportType(vehicle.type)] || TYPE_COLORS.other;
     const label = cleanValue(vehicle.routeRef) || '—';
     const age = Date.now() / 1000 - (vehicle.timestamp || 0);
-    const inactiveClass = age > 60 ? ' inactive' : '';
-    const rawBearing = Number.isFinite(vehicle.bearing) ? vehicle.bearing : 0;
-    const bearing = ((rawBearing % 360) + 360) % 360;
-
-    // Keep short route labels compact, while allowing room for longer labels such as 12ТМ.
-    const bodySize = Math.max(32, Math.min(42, 24 + label.length * 4));
-    const markerWidth = bodySize + 14;
-    const markerHeight = bodySize + 2;
-    const centerX = bodySize / 2 + 1;
-    const centerY = bodySize / 2 + 1;
-    const radius = bodySize / 2;
-    const tipX = markerWidth - 1;
-    const tipY = centerY + radius * 0.8;
-    const tipAngle = Math.atan2(tipY - centerY, tipX - centerX) * 180 / Math.PI;
-
-    // Compass bearing is clockwise from north; the unrotated SVG nose points right and slightly down.
-    const rotation = bearing - 90 - tipAngle;
-    const pinPath = [
-      `M ${centerX} 1`,
-      `C ${centerX + radius * 0.9} 1 ${bodySize + 2} ${centerY - radius * 0.48} ${bodySize + 2} ${centerY}`,
-      `L ${tipX} ${tipY}`,
-      `L ${centerX + radius * 0.62} ${markerHeight - 1}`,
-      `C ${centerX + radius * 0.2} ${markerHeight + 1} 1 ${centerY + radius * 0.55} 1 ${centerY}`,
-      `C 1 ${centerY - radius * 0.55} ${centerX - radius * 0.45} 1 ${centerX} 1 Z`
-    ].join(' ');
-    const labelFontSize = Math.max(10, Math.min(13, 14 - Math.max(0, label.length - 1) * 0.8));
-
+    const inactiveOpacity = age > 60 ? 0.68 : 1;
+    const bearing = normaliseBearing(vehicle.bearing) ?? 0;
+    // SVG's positive rotation follows screen coordinates (clockwise). Compass
+    // bearings start at north, while the unrotated teardrop points east.
+    const rotation = bearing - 90;
+    const fontSize = label.length >= 4 ? 12 : label.length === 3 ? 15 : label.length === 2 ? 18 : 21;
+    const html = `<svg class="vehicle-direction-marker" xmlns="http://www.w3.org/2000/svg" width="72" height="72" viewBox="0 0 72 72" aria-hidden="true">
+      <g transform="rotate(${rotation.toFixed(1)} 36 36)" opacity="${inactiveOpacity}">
+        <path d="M 36 18 C 45.5 18 54 24.5 56.5 32.5 L 71 36 L 56.5 39.5 C 54 47.5 45.5 54 36 54 C 25.5 54 17 45.5 17 36 C 17 26.5 25.5 18 36 18 Z" fill="${color}" stroke="#171717" stroke-width="2.3" stroke-linejoin="round"/>
+        <text x="36" y="36" text-anchor="middle" dominant-baseline="central" font-family="Arial, Helvetica, sans-serif" font-size="${fontSize}" font-weight="900" fill="#fff" stroke="#fff" stroke-width="0.3" paint-order="stroke" transform="rotate(${(-rotation).toFixed(1)} 36 36)">${escapeHTML(label)}</text>
+      </g>
+    </svg>`;
     return L.divIcon({
       className: 'vehicle-marker-wrap',
-      html: `<span class="vehicle-pin${inactiveClass}" style="--vehicle-color:${escapeHTML(color)};--rotation:${rotation}deg;--marker-width:${markerWidth}px;--marker-height:${markerHeight}px;--body-size:${bodySize}px;--tip-x:${tipX}px;--tip-y:${tipY}px;--label-font-size:${labelFontSize}px"><svg class="vehicle-pin-shape" viewBox="0 0 ${markerWidth} ${markerHeight}" aria-hidden="true"><path d="${pinPath}"/></svg><span class="vehicle-label">${escapeHTML(label)}</span></span>`,
-      iconSize: [markerWidth, markerHeight],
-      // Anchor the pointed nose to the live vehicle coordinates as the marker rotates.
-      iconAnchor: [tipX, tipY],
-      popupAnchor: [0, -Math.round(markerHeight)]
+      html,
+      iconSize: [72, 72],
+      iconAnchor: [36, 36],
+      popupAnchor: [0, -28]
     });
   }
 
@@ -1390,29 +1391,6 @@
     return null;
   }
 
-  function getVehicleModel(vehicle) {
-    const inventory = cleanValue(vehicle.shortInventory || vehicle.inventory);
-    const modelApi = window.GTSOFIA_VEHICLE_MODELS;
-    if (!inventory || !modelApi?.get_vehicle_model) return null;
-
-    try {
-      return modelApi.get_vehicle_model({
-        ...(vehicle.raw || {}),
-        type: vehicle.type,
-        inv_number: inventory,
-        cgm_id: String(vehicle.cgmId ?? vehicle.raw?.cgm_id ?? '')
-      });
-    } catch (error) {
-      console.warn('Не успяхме да определим модела на превозното средство.', error);
-      return null;
-    }
-  }
-
-  function isDoubleDeckerVehicle(vehicle) {
-    const model = getVehicleModel(vehicle);
-    return Array.isArray(model?.extras) && model.extras.includes('double_decker');
-  }
-
   function isVehicleExpectedOnLine(vehicle) {
     if (!state.expectedModelRules.length || !state.depotRules.length) return true;
     const lineRef = normaliseRef(vehicle.routeRef);
@@ -1423,9 +1401,21 @@
     if (!line) return true;
 
     const inventory = cleanValue(vehicle.shortInventory || vehicle.inventory);
-    const model = getVehicleModel(vehicle);
-    if (!inventory || !model) return true;
+    const modelApi = window.GTSOFIA_VEHICLE_MODELS;
+    if (!inventory || !modelApi?.get_vehicle_model) return true;
 
+    let model;
+    try {
+      model = modelApi.get_vehicle_model({
+        ...(vehicle.raw || {}),
+        type: vehicle.type,
+        inv_number: inventory,
+        cgm_id: String(vehicle.cgmId ?? vehicle.raw?.cgm_id ?? '')
+      });
+    } catch (error) {
+      console.warn('Не успяхме да определим модела при проверката на линията.', error);
+      return true;
+    }
     const depot = depotForExpectedVehicle(vehicle, inventory);
     // Avoid a false warning when the model or depot cannot be identified.
     if (!model || !depot) return true;
@@ -1547,7 +1537,7 @@
       vehicles = vehicles.filter((vehicle) => !isVehicleExpectedOnLine(vehicle));
     }
     if (state.doubleDeckerOnly) {
-      vehicles = vehicles.filter(isDoubleDeckerVehicle);
+      vehicles = vehicles.filter((vehicle) => vehicle.isDoubleDecker === true);
     }
     vehicles.sort(cmpVehicles);
 
@@ -1557,18 +1547,22 @@
     if (!vehicles.length) {
       const title = state.vehicles.size === 0
         ? 'Изчакваме първите позиции'
-        : state.doubleDeckerOnly
-          ? 'Няма двуетажни превозни средства'
-          : state.unexpectedOnly
-            ? 'Няма необичайни превозни средства'
-            : 'Няма съвпадения';
+        : state.unexpectedOnly && state.doubleDeckerOnly
+          ? 'Няма съвпадения с избраните филтри'
+          : state.doubleDeckerOnly
+            ? 'Няма двуетажни превозни средства'
+            : state.unexpectedOnly
+              ? 'Няма необичайни превозни средства'
+              : 'Няма съвпадения';
       const description = state.vehicles.size === 0
         ? 'Когато live източникът подаде позиции, те ще се появят тук.'
-        : state.doubleDeckerOnly
-          ? 'Сред текущите позиции няма разпознати двуетажни превозни средства.'
-          : state.unexpectedOnly
-            ? 'Сред текущите позиции няма превозни средства, отбелязани като необичайни.'
-            : 'Промени избраната линия или търсенето, или изчисти филтрите.';
+        : state.unexpectedOnly && state.doubleDeckerOnly
+          ? 'Сред текущите позиции няма превозни средства, които отговарят и на двата филтъра.'
+          : state.doubleDeckerOnly
+            ? 'Сред текущите позиции няма модели с extras: double_decker.'
+            : state.unexpectedOnly
+              ? 'Сред текущите позиции няма превозни средства, отбелязани като необичайни.'
+              : 'Промени избраната линия или търсенето, или изчисти филтрите.';
       list.innerHTML = `<div class="empty-state"><strong>${escapeHTML(title)}</strong><p>${escapeHTML(description)}</p></div>`;
       return;
     }
