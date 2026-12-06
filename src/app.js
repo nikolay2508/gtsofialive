@@ -1549,8 +1549,7 @@
         const unusual = !isVehicleExpectedOnLine(vehicle);
         const row = document.createElement('button');
         row.type = 'button';
-        const isCompositionInventory = /[+/]/.test(inventory);
-        row.className = `vehicle-list-item${unusual ? ' is-unusual' : ''}${isCompositionInventory ? '' : ' is-single-inventory'}`;
+        row.className = `vehicle-list-item${unusual ? ' is-unusual' : ''}`;
         row.dataset.vehicleId = String(vehicle.id);
         row.title = `${unusual ? 'Необичайно превозно средство · ' : ''}Покажи ${lineDisplayName(vehicle.routeRef, vehicle.type)}, инв. № ${inventory} на картата`;
         row.setAttribute('aria-label', row.title);

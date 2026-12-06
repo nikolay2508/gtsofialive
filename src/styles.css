@@ -1030,15 +1030,17 @@ body.dark-theme .filter-section { border-color: rgba(55, 65, 81, .95); backgroun
 body.dark-theme .vehicles-section { border-color: rgba(55, 65, 81, .95); background: rgba(17, 24, 39, .97); }
 
 
-/* Desktop: compact single-number inventory pills without changing the mobile grid. */
+/* Desktop: size each inventory pill to its text without changing mobile. */
 @media (min-width: 761px) {
-  .vehicle-list-item.is-single-inventory {
+  .vehicle-list-item {
     justify-self: center;
-    width: 48px;
-    min-width: 48px;
+    width: max-content;
+    min-width: 0;
+    max-width: 100%;
     box-sizing: border-box;
-    padding-right: 4px;
-    padding-left: 4px;
+    padding-right: 7px;
+    padding-left: 7px;
+    white-space: nowrap;
   }
 }
 
