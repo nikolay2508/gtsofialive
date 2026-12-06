@@ -1030,16 +1030,24 @@ body.dark-theme .filter-section { border-color: rgba(55, 65, 81, .95); backgroun
 body.dark-theme .vehicles-section { border-color: rgba(55, 65, 81, .95); background: rgba(17, 24, 39, .97); }
 
 
-/* Desktop: size each inventory pill to its text without changing mobile. */
+/* Desktop: compact inventory chips flow naturally and stay left-aligned. */
 @media (min-width: 761px) {
+  .vehicle-line-group-grid {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: flex-start;
+    gap: 6px;
+  }
   .vehicle-list-item {
-    justify-self: start;
-    width: max-content;
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    width: auto;
     min-width: 0;
     max-width: 100%;
-    box-sizing: border-box;
-    padding-right: 7px;
-    padding-left: 7px;
+    padding: 4px 8px;
     white-space: nowrap;
   }
 }
