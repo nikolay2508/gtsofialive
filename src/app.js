@@ -915,7 +915,7 @@
         overflow-wrap: anywhere; font-variant-numeric: tabular-nums;
       }
       .gts-vehicle-leaflet-popup .vehicle-popup-identity-icon {
-        display: inline-block; flex: 0 0 19px; width: 19px; height: 19px; object-fit: contain;
+        display: inline-block; flex: 0 0 23px; width: 23px; height: 23px; object-fit: contain;
         vertical-align: middle;
       }
       .gts-vehicle-leaflet-popup .vehicle-popup-identity-line { font-weight: 700; }
@@ -988,7 +988,7 @@
         .gts-vehicle-leaflet-popup .vehicle-popup-card { padding: 10px 10px 9px; }
         .gts-vehicle-leaflet-popup .vehicle-popup-card-head { padding-bottom: 6px; }
         .gts-vehicle-leaflet-popup .vehicle-popup-identity { gap: 5px; padding: 8px; font-size: 12px; }
-        .gts-vehicle-leaflet-popup .vehicle-popup-identity-icon { width: 18px; height: 18px; flex-basis: 18px; }
+        .gts-vehicle-leaflet-popup .vehicle-popup-identity-icon { width: 21px; height: 21px; flex-basis: 21px; }
         .gts-vehicle-leaflet-popup .vehicle-popup-actions { padding-bottom: 7px; }
         .gts-vehicle-leaflet-popup .vehicle-popup-destination-compact { gap: 7px; padding-bottom: 9px; }
         .gts-vehicle-leaflet-popup .vehicle-popup-destination-compact img { width: 21px; height: 21px; flex-basis: 21px; }
@@ -1549,7 +1549,8 @@
         const unusual = !isVehicleExpectedOnLine(vehicle);
         const row = document.createElement('button');
         row.type = 'button';
-        row.className = `vehicle-list-item${unusual ? ' is-unusual' : ''}`;
+        const isCompositionInventory = /[+/]/.test(inventory);
+        row.className = `vehicle-list-item${unusual ? ' is-unusual' : ''}${isCompositionInventory ? '' : ' is-single-inventory'}`;
         row.dataset.vehicleId = String(vehicle.id);
         row.title = `${unusual ? 'Необичайно превозно средство · ' : ''}Покажи ${lineDisplayName(vehicle.routeRef, vehicle.type)}, инв. № ${inventory} на картата`;
         row.setAttribute('aria-label', row.title);

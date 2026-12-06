@@ -1030,6 +1030,18 @@ body.dark-theme .filter-section { border-color: rgba(55, 65, 81, .95); backgroun
 body.dark-theme .vehicles-section { border-color: rgba(55, 65, 81, .95); background: rgba(17, 24, 39, .97); }
 
 
+/* Desktop: compact single-number inventory pills without changing the mobile grid. */
+@media (min-width: 761px) {
+  .vehicle-list-item.is-single-inventory {
+    justify-self: center;
+    width: 48px;
+    min-width: 48px;
+    box-sizing: border-box;
+    padding-right: 4px;
+    padding-left: 4px;
+  }
+}
+
 /* Desktop: the map always uses the full workspace. The sidebar floats above it. */
 .map-sidebar-toggle { display: none; }
 @media (min-width: 761px) {
