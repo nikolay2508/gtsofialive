@@ -47,16 +47,19 @@
             <h2 id="vehicles-heading">Превозни средства на линия</h2>
           </div>
         </div>
-        <label class="vehicle-list-filter-toggle" for="unexpected-only">
-          <input id="unexpected-only" type="checkbox">
-          <span class="vehicle-filter-checkbox" aria-hidden="true"></span>
-          <span>Необичайни превозни средства</span>
-        </label>
-        <label class="vehicle-list-filter-toggle" for="double-decker-only">
-          <input id="double-decker-only" type="checkbox">
-          <span class="vehicle-filter-checkbox" aria-hidden="true"></span>
-          <span>Двуетажни превозни средства</span>
-        </label>
+<div class="vehicle-list-filter-options">
+  <label class="vehicle-list-filter-toggle" for="unexpected-only">
+    <input id="unexpected-only" type="checkbox">
+    <span class="vehicle-filter-checkbox" aria-hidden="true"></span>
+    <span>Необичайни ПС</span>
+  </label>
+
+  <label class="vehicle-list-filter-toggle" for="double-decker-only">
+    <input id="double-decker-only" type="checkbox">
+    <span class="vehicle-filter-checkbox" aria-hidden="true"></span>
+    <span>Двуетажни ПС</span>
+  </label>
+</div>
         <div id="vehicle-list" class="vehicle-list" aria-label="Списък с превозни средства">
           <div class="empty-state"><strong>Зареждане на списъка…</strong></div>
         </div>
