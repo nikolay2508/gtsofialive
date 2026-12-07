@@ -41,6 +41,7 @@
     source: 'gtfs',
     view: 'vehicles',
     unexpectedOnly: false,
+    doubleDeckerOnly: false,
     selectedRoute: 'all',
     query: '',
     showStops: false,
@@ -1392,6 +1393,28 @@
         expected.is_bendy === (model.is_bendy ?? false);
     });
   }
+
+  function isDoubleDeckerVehicle(vehicle) {
+    if (vehicle?.type !== 'bus') return false;
+
+    const inventory = cleanValue(vehicle.shortInventory || vehicle.inventory);
+    const modelApi = window.GTSOFIA_VEHICLE_MODELS;
+    if (!inventory || !modelApi?.get_vehicle_model) return false;
+
+    try {
+      const model = modelApi.get_vehicle_model({
+        ...(vehicle.raw || {}),
+        type: vehicle.type,
+        inv_number: inventory,
+        cgm_id: String(vehicle.cgmId ?? vehicle.raw?.cgm_id ?? '')
+      });
+      return Array.isArray(model?.extras) && model.extras.includes('double_decker');
+    } catch (error) {
+      console.warn('Не успяхме да определим дали превозното средство е двуетажно.', error);
+      return false;
+    }
+  }
+
   function vehiclePopup(vehicle) {
     const line = vehicle.routeRef || '—';
     const destination = resolveVehicleDestination(vehicle);
@@ -1496,22 +1519,28 @@
     if (state.unexpectedOnly) {
       vehicles = vehicles.filter((vehicle) => !isVehicleExpectedOnLine(vehicle));
     }
+    if (state.doubleDeckerOnly) {
+      vehicles = vehicles.filter(isDoubleDeckerVehicle);
+    }
     vehicles.sort(cmpVehicles);
 
     const count = $('result-count');
     if (count) count.textContent = String(vehicles.length);
 
     if (!vehicles.length) {
+      const bothVehicleFiltersActive = state.unexpectedOnly && state.doubleDeckerOnly;
       const title = state.vehicles.size === 0
         ? 'Изчакваме първите позиции'
-        : state.unexpectedOnly
-          ? 'Няма необичайни превозни средства'
-          : 'Няма съвпадения';
+        : 'Няма съвпадения';
       const description = state.vehicles.size === 0
         ? 'Когато live източникът подаде позиции, те ще се появят тук.'
-        : state.unexpectedOnly
-          ? 'Сред текущите позиции няма превозни средства, отбелязани като необичайни.'
-          : 'Промени избраната линия или търсенето, или изчисти филтрите.';
+        : bothVehicleFiltersActive
+          ? 'Няма двуетажни превозни средства, отбелязани като необичайни, сред текущите позиции.'
+          : state.unexpectedOnly
+            ? 'Сред текущите позиции няма превозни средства, отбелязани като необичайни.'
+            : state.doubleDeckerOnly
+              ? 'Сред текущите позиции няма двуетажни автобуси.'
+              : 'Промени избраната линия или търсенето, или изчисти филтрите.';
       list.innerHTML = `<div class="empty-state"><strong>${escapeHTML(title)}</strong><p>${escapeHTML(description)}</p></div>`;
       return;
     }
@@ -2044,6 +2073,10 @@
       state.unexpectedOnly = Boolean(event.target.checked);
       renderVehicleList();
     });
+    $('double-decker-only')?.addEventListener('change', (event) => {
+      state.doubleDeckerOnly = Boolean(event.target.checked);
+      renderVehicleList();
+    });
     const workspace = document.querySelector('.workspace');
     const sidebarToggle = $('map-sidebar-toggle');
     const setSidebarOpen = (open) => {
@@ -2158,7 +2191,9 @@
       state.selectedRoute = 'all';
       state.query = '';
       state.unexpectedOnly = false;
+      state.doubleDeckerOnly = false;
       if ($('unexpected-only')) $('unexpected-only').checked = false;
+      if ($('double-decker-only')) $('double-decker-only').checked = false;
       syncLinePickerSelection();
       if ($('search-input')) $('search-input').value = '';
       clearSelectedVehicleRoute();
