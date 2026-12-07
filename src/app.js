@@ -1461,7 +1461,7 @@
     if (selectedRoute?.type && vehicle.type !== selectedRoute.type) return false;
     const query = state.query.trim().toLocaleLowerCase('bg-BG');
     if (query) {
-      const haystack = [vehicle.routeRef, vehicle.inventory, vehicle.shortInventory, vehicle.destination, resolveNextStop(vehicle), TYPE_NAMES[vehicle.type], vehicle.modelName].join(' ').toLocaleLowerCase('bg-BG');
+      const haystack = [vehicle.inventory, vehicle.shortInventory].join(' ').toLocaleLowerCase('bg-BG');
       if (!haystack.includes(query)) return false;
     }
     return true;
