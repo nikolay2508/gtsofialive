@@ -1227,3 +1227,33 @@ body.dark-theme .vehicles-section { border-color: rgba(55, 65, 81, .95); backgro
     border-top-color: rgba(55, 65, 81, .95);
   }
 }
+/* Подреждане на филтрите за необичайни и двуетажни ПС */
+.vehicle-list-filter-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 16px;
+  row-gap: 6px;
+  padding: 0 16px 11px;
+}
+
+/* Премахваме индивидуалните отстъпи на отметките */
+.vehicle-list-filter-options .vehicle-list-filter-toggle {
+  padding: 0;
+}
+
+/* Таблети и по-тесни странични панели */
+@media (max-width: 1050px) and (min-width: 761px) {
+  .vehicle-list-filter-options {
+    padding-left: 13px;
+    padding-right: 13px;
+  }
+}
+
+/* Мобилни устройства */
+@media (max-width: 760px) {
+  .vehicle-list-filter-options {
+    column-gap: 12px;
+    padding: 0 12px 8px;
+  }
+}
