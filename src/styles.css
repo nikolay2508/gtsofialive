@@ -1052,6 +1052,28 @@ body.dark-theme .vehicles-section { border-color: rgba(55, 65, 81, .95); backgro
   }
 }
 
+/* Mobile: use the same natural-width inventory chips as desktop. */
+@media (max-width: 760px) {
+  .vehicle-line-group-grid {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: flex-start;
+    gap: 5px;
+  }
+  .vehicle-list-item {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    width: auto;
+    min-width: 0;
+    max-width: 100%;
+    padding: 4px 8px;
+    white-space: nowrap;
+  }
+}
+
 /* Desktop: the map always uses the full workspace. The sidebar floats above it. */
 .map-sidebar-toggle { display: none; }
 @media (min-width: 761px) {
