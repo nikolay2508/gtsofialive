@@ -10,6 +10,7 @@
   const FEED_POLL_INTERVAL = Number(CONFIG.sources?.gtfs?.pollIntervalMs) || 5000;
   const FEED_REQUEST_TIMEOUT = Number(CONFIG.sources?.gtfs?.requestTimeoutMs) || 12000;
   const FEED_MAX_RETRY_DELAY = Number(CONFIG.sources?.gtfs?.maxRetryDelayMs) || 60000;
+  const TRIP_UPDATES_POLL_INTERVAL = Number(CONFIG.sources?.gtfs?.tripUpdatesPollIntervalMs) || 20000;
   const MIN_ACTIVE_SPEED = Number(CONFIG.minActiveSpeed) || 3;
   const TYPE_NAMES = { bus: 'Автобус', tram: 'Трамвай', trolley: 'Тролейбус', other: 'Транспорт' };
   const TYPE_COLORS = { bus: '#BE1E2D', tram: '#F7941D', trolley: '#27AAE1', other: '#111827' };
@@ -43,6 +44,9 @@
     feedRetryTimer: null,
     feedRequestController: null,
     feedFailures: 0,
+    tripUpdatesById: new Map(),
+    tripUpdatesLoadedAt: 0,
+    tripUpdatesLoading: false,
     source: 'gtfs',
     view: 'vehicles',
     unexpectedOnly: false,
@@ -206,8 +210,10 @@
     if (type !== 'bus' && ref && /(TM|ТМ|TB|ТБ)$/i.test(ref)) vehicle.type = 'bus';
 
     const inventory = firstClean(vehicle.inv_number, vehicle.inventory_number,
-      vehicle.inventoryNumber, vehicle.full_inv_number, vehicle.fullInventoryNumber);
-    const inventoryNumber = Number.parseInt(inventory.split(/[+/]/)[0], 10);
+      vehicle.inventoryNumber, vehicle.full_inv_number, vehicle.fullInventoryNumber,
+      vehicle.vehicle_label, vehicle.vehicleLabel);
+    const inventoryToken = inventory.match(/\d{3,6}/)?.[0] || '';
+    const inventoryNumber = Number.parseInt(inventoryToken || inventory.split(/[+/]/)[0], 10);
     const routeOverride = getOverride(firstClean(vehicle.cgm_route_id, vehicle.cgmRouteId,
       vehicle.route_id, vehicle.routeId)) || state.overridesByRouteRef?.get(normaliseRef(ref));
     const hasExplicitTypeOverride = ['bus', 'tram', 'trolley', 'trolleybus', 'metro']
@@ -308,6 +314,79 @@
     return ['bus', 'tram', 'trolley', 'metro'].includes(type) ? type : 'other';
   }
 
+  function inventoryCandidatesFromValues(...values) {
+    const candidates = [];
+    const seen = new Set();
+    const add = (value) => {
+      const text = String(value ?? '').trim();
+      if (!text || seen.has(text)) return;
+      seen.add(text);
+      candidates.push(text);
+    };
+
+    const collect = (value) => {
+      if (Array.isArray(value)) {
+        value.forEach(collect);
+        return;
+      }
+      const text = cleanValue(value);
+      if (!text) return;
+      const numbers = text.match(/\d{3,9}/g) || [];
+      if (!numbers.length) return;
+      if (numbers.length > 1 && /[+/]/.test(text)) {
+        add(`${numbers[0]}/${numbers[1]}`);
+        numbers.slice(0, 2).forEach(add);
+        return;
+      }
+      const token = numbers[0];
+      add(token);
+      if (token.length > 6) {
+        add(token.slice(-5));
+        add(token.slice(-4));
+      }
+    };
+
+    values.forEach(collect);
+    return candidates;
+  }
+
+  function resolveVehicleModel(vehicle, fallbackType = null) {
+    const modelApi = window.GTSOFIA_VEHICLE_MODELS;
+    const raw = vehicle?.raw && typeof vehicle.raw === 'object' ? vehicle.raw : vehicle || {};
+    const type = cleanValue(fallbackType || vehicle?.type || raw.type).toLowerCase();
+    if (!modelApi?.get_vehicle_model || !['bus', 'tram', 'trolley'].includes(type)) {
+      return { model: null, inventory: null };
+    }
+
+    const cgmId = String(firstClean(vehicle?.cgmId, raw.cgm_id, raw.vehicle_id, raw.vehicleId, raw.id));
+    const candidates = inventoryCandidatesFromValues(
+      vehicle?.shortInventory,
+      vehicle?.inventory,
+      raw.inventory_candidates,
+      raw.inv_number,
+      raw.inventory_number,
+      raw.inventoryNumber,
+      raw.full_inv_number,
+      raw.fullInventoryNumber,
+      raw.vehicle_label,
+      raw.vehicleLabel,
+      raw.cgm_id,
+      raw.vehicle_id,
+      raw.vehicleId,
+      raw.id
+    );
+
+    for (const inventory of candidates) {
+      try {
+        const model = modelApi.get_vehicle_model({ ...raw, type, inv_number: inventory, cgm_id: cgmId });
+        if (model?.id) return { model, inventory };
+      } catch (error) {
+        console.warn('Не успяхме да разпознаем модела по инвентарен номер.', error);
+      }
+    }
+    return { model: null, inventory: candidates[0] || null };
+  }
+
   function timestampSeconds(value) {
     if (value === null || value === undefined || value === '') return null;
     if (typeof value === 'string' && !/^\d+(?:\.\d+)?$/.test(value.trim())) {
@@ -365,11 +444,22 @@
     const hasExplicitNoRoute = hasRouteAssignmentField && !ref && !catalogRoute && !route;
     let type = normaliseType(firstClean(raw.type, raw.vehicle_type, raw.vehicleType, raw.transport_type, raw.transportType, raw.route_type, raw.routeType, catalogRoute?.type), ref, route, raw);
     if (type === 'other' && window.GTSOFIA_VEHICLE_MODELS?.get_vehicle_type_by_inventory) {
-      const guessedType = window.GTSOFIA_VEHICLE_MODELS.get_vehicle_type_by_inventory({
-        inv_number: firstClean(raw.inv_number, raw.inventory_number, raw.inventoryNumber, raw.full_inv_number, raw.fullInventoryNumber, idBasedInventory),
-        cgm_id: firstClean(raw.cgm_id, raw.vehicle_id, raw.vehicleId, raw.id, rawId)
-      });
-      if (guessedType) type = guessedType;
+      const cgmId = firstClean(raw.cgm_id, raw.vehicle_id, raw.vehicleId, raw.id, rawId);
+      const inventoryCandidates = inventoryCandidatesFromValues(
+        raw.inv_number, raw.inventory_number, raw.inventoryNumber, raw.full_inv_number,
+        raw.fullInventoryNumber, raw.inventory_candidates, raw.vehicle_label, raw.vehicleLabel,
+        idBasedInventory, cgmId
+      );
+      for (const inventoryCandidate of inventoryCandidates) {
+        const guessedType = window.GTSOFIA_VEHICLE_MODELS.get_vehicle_type_by_inventory({
+          inv_number: inventoryCandidate,
+          cgm_id: cgmId
+        });
+        if (guessedType) {
+          type = guessedType;
+          break;
+        }
+      }
     }
     const speedVal = raw.speed ?? raw.speed_kmh ?? raw.speedKmh;
     const speed = hasFinite(speedVal) ? Number(speedVal) : null;
@@ -384,21 +474,31 @@
     const shortInventory = shortInventoryRaw === null || shortInventoryRaw === undefined || cleanValue(shortInventoryRaw) === '' ? null : String(shortInventoryRaw);
     const rawDestinationStop = firstClean(...destinationStopFields.map((field) => raw[field])) || null;
     const rawNextStop = firstClean(...nextStopFields.map((field) => raw[field])) || null;
+    const tripId = firstClean(raw.trip_id, raw.tripId, raw.trip?.trip_id);
+    const currentStopId = firstClean(raw.stop_id, raw.stopId, raw.current_stop_id, raw.currentStopId);
+    const currentStopSequence = hasFinite(raw.current_stop_sequence ?? raw.currentStopSequence)
+      ? Number(raw.current_stop_sequence ?? raw.currentStopSequence) : null;
+    const currentStatus = hasFinite(raw.current_status ?? raw.currentStatus)
+      ? Number(raw.current_status ?? raw.currentStatus) : null;
     const directDirectionText = cleanValue(raw.direction);
     const destinationText = firstClean(raw.trip_headsign, raw.tripHeadsign, raw.destination, raw.headsign,
       (/^D\d+$/i.test(directDirectionText) ? '' : directDirectionText));
     const rawDirectionId = firstClean(raw.direction_id, raw.directionId, raw.direction_key, raw.directionKey, raw.route_direction_id, raw.routeDirectionId,
       /^D\d+$/i.test(directDirectionText) ? directDirectionText : '');
-    let modelName = null;
+    const modelResolution = resolveVehicleModel({
+      type,
+      cgmId: firstClean(raw.cgm_id, raw.vehicle_id, raw.vehicleId, raw.id, rawId),
+      shortInventory,
+      inventory,
+      raw
+    }, type);
     const modelApi = window.GTSOFIA_VEHICLE_MODELS;
-    if (modelApi && shortInventory && ['bus', 'tram', 'trolley'].includes(type)) {
-      try {
-        modelName = modelApi.get_vehicle_model_name({ type, inv_number: shortInventory, cgm_id: firstClean(raw.cgm_id, raw.vehicle_id, raw.vehicleId, raw.id, rawId) }) || null;
-        if (modelName === 'Неизвестен модел') modelName = null;
-      } catch (error) {
-        console.warn('Не успяхме да определим модела на превозното средство:', error);
-      }
-    }
+    const modelName = modelResolution.model && modelApi?.get_model_name
+      ? modelApi.get_model_name(modelResolution.model)
+      : null;
+    const resolvedShortInventory = modelResolution.model?.id && modelResolution.inventory
+      ? modelResolution.inventory
+      : shortInventory;
 
     return {
       id: String(rawId),
@@ -408,10 +508,14 @@
       routeRef: ref,
       normalizedRef,
       type,
-      inventory,
-      shortInventory,
+      inventory: inventory || resolvedShortInventory,
+      shortInventory: resolvedShortInventory || inventory,
+      modelId: modelResolution.model?.id || null,
+      modelExtras: Array.isArray(modelResolution.model?.extras) ? modelResolution.model.extras : [],
+      modelIsBendy: Boolean(modelResolution.model?.is_bendy),
       coords,
       speed,
+      speedSource: hasFinite(speed) ? 'feed' : null,
       timestamp,
       hasSourceTimestamp: parsedTimestamp !== null,
       car: raw.car ?? null,
@@ -419,6 +523,11 @@
       destinationStopRef: rawDestinationStop,
       directionId: cleanValue(rawDirectionId || (/^D\d+$/i.test(cleanValue(raw.direction)) ? raw.direction : '')),
       nextStopRef: rawNextStop === null || rawNextStop === undefined || cleanValue(rawNextStop) === '' ? null : cleanValue(rawNextStop),
+      tripId,
+      currentStopId,
+      currentStopSequence,
+      currentStatus,
+      licensePlate: firstClean(raw.license_plate, raw.licensePlate) || '',
       occupancy: raw.occupancy ?? null,
       scheduledTime: raw.scheduled_time ?? raw.scheduledTime ?? null,
       delay: hasFinite(raw.delay) ? Number(raw.delay) : null,
@@ -540,8 +649,10 @@
     );
 
     const preserveWhenMissing = [
-      'cgmId', 'inventory', 'shortInventory', 'speed', 'timestamp', 'car',
-      'occupancy', 'scheduledTime', 'delay', 'bearing', 'hasSourceTimestamp', 'modelName'
+      'cgmId', 'inventory', 'shortInventory', 'timestamp', 'car',
+      'occupancy', 'scheduledTime', 'delay', 'bearing', 'hasSourceTimestamp', 'modelName',
+      'tripId', 'currentStopId', 'currentStopSequence', 'currentStatus', 'licensePlate',
+      'modelId', 'modelExtras', 'modelIsBendy'
     ];
     for (const key of preserveWhenMissing) {
       const value = incoming[key];
@@ -604,6 +715,11 @@
     if (incoming.inventory === null) merged.inventory = previous.inventory;
     if (incoming.shortInventory === null) merged.shortInventory = previous.shortInventory;
 
+    // Keep the source speed unchanged: Sofia's producer sends km/h in the
+    // Position.speed field, despite the GTFS-RT specification's m/s definition.
+    // Do not replace it with a noisy distance/time estimate from GPS jitter.
+    merged.speedSource = hasFinite(incoming.speed) ? 'feed' : null;
+
     // Recompute color from the merged route + mode. Never carry the fallback
     // #111827 forward merely because one snapshot omitted/emptied its metadata.
     merged.color = vehicleRouteColor(merged);
@@ -644,12 +760,133 @@
     return state.stopsByKey.get(ref) || state.stopsByKey.get(stopCodeKey(ref)) || null;
   }
 
+  function displayStopReference(ref) {
+    const value = cleanValue(ref);
+    if (!value) return '';
+    const stop = stopByReference(value);
+    if (stop) return `${stop.name} [${String(stop.code).padStart(4, '0')}]`;
+    if (/^\d{3,6}$/.test(value)) return `Спирка [${stopCodeKey(value)}]`;
+    return '';
+  }
+
+  function tripUpdateNextStopRef(vehicle) {
+    const tripId = cleanValue(vehicle?.tripId);
+    if (!tripId) return '';
+    const tripUpdate = state.tripUpdatesById.get(tripId);
+    const updates = Array.isArray(tripUpdate?.stop_time_updates)
+      ? tripUpdate.stop_time_updates
+        .filter((item) => (item?.stop_id || Number.isFinite(Number(item?.stop_sequence))) && item.schedule_relationship !== 1)
+        .slice()
+        .sort((a, b) => {
+          const aSequence = Number.isFinite(Number(a.stop_sequence)) ? Number(a.stop_sequence) : Infinity;
+          const bSequence = Number.isFinite(Number(b.stop_sequence)) ? Number(b.stop_sequence) : Infinity;
+          return aSequence - bSequence;
+        })
+      : [];
+    if (!updates.length) return '';
+
+    const status = hasFinite(vehicle.currentStatus) ? Number(vehicle.currentStatus) : 2;
+    const currentSequence = hasFinite(vehicle.currentStopSequence) ? Number(vehicle.currentStopSequence) : null;
+    const currentStopId = cleanValue(vehicle.currentStopId);
+    let target = null;
+
+    if (currentSequence !== null && currentSequence >= 0) {
+      // IN_TRANSIT_TO / INCOMING_AT point at the stop being approached; when
+      // STOPPED_AT, the next stop has the following stop_sequence.
+      const wantedSequence = currentSequence + (status === 1 ? 1 : 0);
+      target = updates.find((item) => Number(item.stop_sequence) === wantedSequence) ||
+        updates.find((item) => Number(item.stop_sequence) > wantedSequence - 1);
+    }
+
+    if (!target && currentStopId) {
+      const currentIndex = updates.findIndex((item) =>
+        cleanValue(item.stop_id) === currentStopId || directionStopMatches(currentStopId, item.stop_id)
+      );
+      if (currentIndex >= 0) target = updates[currentIndex + (status === 1 ? 1 : 0)] || null;
+    }
+
+    if (!target) {
+      const nowSeconds = Date.now() / 1000;
+      target = updates.find((item) => {
+        const eventTime = Number(item.arrival?.time ?? item.departure?.time);
+        return Number.isFinite(eventTime) && eventTime >= nowSeconds - 30;
+      }) || updates.find((item) => item.stop_id);
+    }
+    return cleanValue(target?.stop_id);
+  }
+
+  function projectDistanceAlongShape(coords, shape) {
+    if (!Array.isArray(coords) || !Array.isArray(shape) || shape.length < 2) return null;
+    const lat0 = Number(coords[0]);
+    const lon0 = Number(coords[1]);
+    if (!Number.isFinite(lat0) || !Number.isFinite(lon0)) return null;
+    const xScale = 111320 * Math.cos(lat0 * Math.PI / 180);
+    const yScale = 110540;
+    let travelled = 0;
+    let best = null;
+
+    for (let index = 0; index < shape.length - 1; index++) {
+      const a = shape[index], b = shape[index + 1];
+      const ax = (Number(a.lon) - lon0) * xScale;
+      const ay = (Number(a.lat) - lat0) * yScale;
+      const bx = (Number(b.lon) - lon0) * xScale;
+      const by = (Number(b.lat) - lat0) * yScale;
+      if (![ax, ay, bx, by].every(Number.isFinite)) continue;
+      const dx = bx - ax, dy = by - ay;
+      const segmentLength = Math.hypot(dx, dy);
+      const lengthSquared = segmentLength * segmentLength;
+      const fraction = lengthSquared
+        ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / lengthSquared))
+        : 0;
+      const crossTrack = Math.hypot(ax + fraction * dx, ay + fraction * dy);
+      const along = travelled + fraction * segmentLength;
+      if (!best || crossTrack < best.crossTrack) best = { crossTrack, along };
+      travelled += segmentLength;
+    }
+    return best;
+  }
+
+  function nextStopFromRouteShape(vehicle) {
+    const selected = getVehicleRouteDirection(vehicle);
+    const pattern = selected?.direction?.pattern;
+    if (!selected || !Array.isArray(pattern) || !pattern.length) return '';
+
+    const currentStopId = cleanValue(vehicle.currentStopId);
+    if (currentStopId) {
+      const matchIndexes = [];
+      pattern.forEach((code, index) => {
+        if (directionStopMatches(currentStopId, code)) matchIndexes.push(index);
+      });
+      if (matchIndexes.length) {
+        const status = hasFinite(vehicle.currentStatus) ? Number(vehicle.currentStatus) : 2;
+        const currentIndex = matchIndexes[matchIndexes.length - 1];
+        const nextIndex = currentIndex + (status === 1 ? 1 : 0);
+        if (pattern[nextIndex]) return String(pattern[nextIndex]);
+      }
+    }
+
+    const vehicleProjection = projectDistanceAlongShape(vehicle.coords, selected.shape);
+    if (!vehicleProjection) return '';
+    const stopsAhead = pattern.map((code, index) => {
+      const stop = stopByReference(code);
+      if (!stop || !Number.isFinite(stop.lat) || !Number.isFinite(stop.lon)) return null;
+      const projection = projectDistanceAlongShape([stop.lat, stop.lon], selected.shape);
+      if (!projection || projection.crossTrack > 100) return null;
+      return { code: String(code), index, along: projection.along };
+    }).filter((item) => item && item.along > vehicleProjection.along + 8);
+    stopsAhead.sort((a, b) => a.along - b.along || a.index - b.index);
+    return stopsAhead[0]?.code || '';
+  }
+
   function resolveNextStop(vehicle) {
-    const ref = cleanValue(vehicle.nextStopRef);
-    if (ref) {
-      const stop = stopByReference(ref);
-      if (stop) return `${stop.name} [${String(stop.code).padStart(4, '0')}]`;
-      if (/^\\d{3,5}$/.test(ref)) return `Спирка [${stopCodeKey(ref)}]`;
+    const directRef = cleanValue(vehicle.nextStopRef);
+    const tripUpdateRef = tripUpdateNextStopRef(vehicle);
+    const status = hasFinite(vehicle.currentStatus) ? Number(vehicle.currentStatus) : 2;
+    const positionStopRef = status === 1 ? '' : cleanValue(vehicle.currentStopId);
+    const routeShapeRef = nextStopFromRouteShape(vehicle);
+    for (const ref of [directRef, tripUpdateRef, positionStopRef, routeShapeRef]) {
+      const display = displayStopReference(ref);
+      if (display) return display;
     }
     return 'Няма данни за следваща спирка';
   }
@@ -1327,7 +1564,8 @@
   function depotForExpectedVehicle(vehicle, inventoryValue) {
     const inventoryText = cleanValue(inventoryValue);
     if (!inventoryText) return null;
-    const inventoryNumber = Number(inventoryText.split('/')[0]);
+    const inventoryToken = inventoryText.match(/\d{3,6}/)?.[0] || inventoryText.split(/[+/]/)[0];
+    const inventoryNumber = Number(inventoryToken);
     if (!Number.isFinite(inventoryNumber)) return null;
     const cgmId = String(vehicle.cgmId ?? vehicle.raw?.cgm_id ?? '');
 
@@ -1367,26 +1605,16 @@
     if (!line) return true;
 
     const inventory = cleanValue(vehicle.shortInventory || vehicle.inventory);
-    const modelApi = window.GTSOFIA_VEHICLE_MODELS;
-    if (!inventory || !modelApi?.get_vehicle_model) return true;
+    const resolved = resolveVehicleModel(vehicle, vehicle.type);
+    const model = resolved.model;
+    const inventoryForRules = resolved.inventory || inventory;
+    if (!model) return true;
 
-    let model;
-    try {
-      model = modelApi.get_vehicle_model({
-        ...(vehicle.raw || {}),
-        type: vehicle.type,
-        inv_number: inventory,
-        cgm_id: String(vehicle.cgmId ?? vehicle.raw?.cgm_id ?? '')
-      });
-    } catch (error) {
-      console.warn('Не успяхме да определим модела при проверката на линията.', error);
-      return true;
-    }
-    const depot = depotForExpectedVehicle(vehicle, inventory);
+    const depot = depotForExpectedVehicle(vehicle, inventoryForRules);
     // Avoid a false warning when the model or depot cannot be identified.
     if (!model || !depot) return true;
 
-    const carriages = inventory.includes('/') ? inventory.split('/').length : 1;
+    const carriages = inventoryForRules.includes('/') ? inventoryForRules.split('/').length : 1;
     return (line.models || []).some((expected) => {
       if (expected.model_id) {
         const expectedCarriages = expected.expected_carriages ?? expected.carriages;
@@ -1402,22 +1630,8 @@
   function isDoubleDeckerVehicle(vehicle) {
     if (vehicle?.type !== 'bus') return false;
 
-    const inventory = cleanValue(vehicle.shortInventory || vehicle.inventory);
-    const modelApi = window.GTSOFIA_VEHICLE_MODELS;
-    if (!inventory || !modelApi?.get_vehicle_model) return false;
-
-    try {
-      const model = modelApi.get_vehicle_model({
-        ...(vehicle.raw || {}),
-        type: vehicle.type,
-        inv_number: inventory,
-        cgm_id: String(vehicle.cgmId ?? vehicle.raw?.cgm_id ?? '')
-      });
-      return Array.isArray(model?.extras) && model.extras.includes('double_decker');
-    } catch (error) {
-      console.warn('Не успяхме да определим дали превозното средство е двуетажно.', error);
-      return false;
-    }
+    const model = resolveVehicleModel(vehicle, vehicle.type).model;
+    return Array.isArray(model?.extras) && model.extras.includes('double_decker');
   }
 
   function vehiclePopup(vehicle) {
@@ -1453,7 +1667,7 @@
         ${model ? `<div class="vehicle-popup-metadata-item" title="Марка / модел" aria-label="Марка / модел: ${escapeHTML(model)}">
           <span class="vehicle-popup-inline-icon" aria-hidden="true">▤</span><strong>${escapeHTML(model)}</strong>
         </div>` : ''}
-        ${speed ? `<div class="vehicle-popup-metadata-item speed" title="Скорост" aria-label="Скорост ${escapeHTML(speed)}">
+        ${speed ? `<div class="vehicle-popup-metadata-item speed" title="Скорост · стойност от ЦГМ GTFS-Realtime" aria-label="Скорост ${escapeHTML(speed)}">
           <span class="vehicle-popup-inline-icon vehicle-popup-speed-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M3.8 18.2a9.5 9.5 0 1 1 16.4 0"/><path d="M12 13l4.2-4.2"/><circle cx="12" cy="13" r="1.2"/></svg></span><strong>${escapeHTML(speed)}</strong>
         </div>` : ''}
       </div>` : ''}
@@ -2003,6 +2217,51 @@
     }, backoff);
   }
 
+  async function refreshTripUpdates(generation) {
+    const sourceConfig = CONFIG.sources?.gtfs;
+    const url = sourceConfig?.tripUpdatesUrl;
+    if (!url || !window.GTSOFIA_GTFS_RT?.decodeTripUpdates || state.tripUpdatesLoading) return;
+    if (Date.now() - state.tripUpdatesLoadedAt < TRIP_UPDATES_POLL_INTERVAL) return;
+
+    state.tripUpdatesLoading = true;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), FEED_REQUEST_TIMEOUT);
+    try {
+      const response = await fetch(url, {
+        method: 'GET',
+        mode: 'cors',
+        credentials: 'omit',
+        cache: 'no-store',
+        headers: { Accept: 'application/x-protobuf, application/octet-stream' },
+        signal: controller.signal
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const content = await response.arrayBuffer();
+      if (!content.byteLength) throw new Error('Trip Updates върна празен отговор.');
+      const feed = window.GTSOFIA_GTFS_RT.decodeTripUpdates(content);
+      if (!feed || !Array.isArray(feed.updates)) throw new Error('Trip Updates потокът е в неочакван формат.');
+      if (generation !== state.feedGeneration) return;
+
+      const byTripId = new Map();
+      feed.updates.forEach((update) => {
+        const id = cleanValue(update.trip?.trip_id);
+        if (id) byTripId.set(id, update);
+      });
+      state.tripUpdatesById = byTripId;
+      state.tripUpdatesLoadedAt = Date.now();
+      scheduleRender();
+    } catch (error) {
+      // Vehicle positions remain fully usable without Trip Updates. The popup
+      // can still infer the next stop from the vehicle's stop_id or route shape.
+      if (generation !== state.feedGeneration) return;
+      state.tripUpdatesLoadedAt = Date.now();
+      console.info('Официалният Trip Updates поток временно не е достъпен:', error?.message || error);
+    } finally {
+      clearTimeout(timeoutId);
+      state.tripUpdatesLoading = false;
+    }
+  }
+
   async function pollVehiclePositions(generation) {
     if (generation !== state.feedGeneration) return;
 
@@ -2015,6 +2274,10 @@
       setConnection('error', 'GTFS-Realtime декодерът не е зареден.');
       return;
     }
+
+    // Trip Updates is a second official, free GTFS-Realtime feed. It adds the
+    // upcoming stop predictions without delaying the core vehicle-position poll.
+    void refreshTripUpdates(generation);
 
     const controller = new AbortController();
     state.feedRequestController = controller;
@@ -2075,6 +2338,9 @@
     clearFeedTimers();
     const generation = ++state.feedGeneration;
     state.feedFailures = 0;
+    state.tripUpdatesById = new Map();
+    state.tripUpdatesLoadedAt = 0;
+    state.tripUpdatesLoading = false;
     const sourceConfig = CONFIG.sources?.gtfs;
     if (!sourceConfig?.url) {
       setConnection('error', 'Не е конфигуриран официалният GTFS-Realtime адрес.');

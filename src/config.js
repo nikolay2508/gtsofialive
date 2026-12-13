@@ -5,6 +5,8 @@ window.GTSOFIA_LIVEMAP_CONFIG = {
       label: 'ЦГМ · официален GTFS-Realtime',
       // Official public vehicle-positions feed (Protocol Buffers / GTFS-RT).
       url: 'https://gtfs.sofiatraffic.bg/api/v1/vehicle-positions',
+      tripUpdatesUrl: 'https://gtfs.sofiatraffic.bg/api/v1/trip-updates',
+      tripUpdatesPollIntervalMs: 20_000,
       pollIntervalMs: 5_000,
       requestTimeoutMs: 12_000,
       maxRetryDelayMs: 60_000

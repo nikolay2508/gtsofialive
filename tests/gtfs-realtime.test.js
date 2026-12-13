@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 
 global.window = {};
 require('../src/gtfs-realtime.js');
+require('../src/models.js');
 
 const varint = (value) => {
   let number = BigInt(value);
@@ -35,6 +36,8 @@ const header = Buffer.concat([
 ]);
 const trip = Buffer.concat([
   fieldString(1, 'trip-123'),
+  fieldString(2, '08:15:00'),
+  fieldString(3, '20261213'),
   fieldString(5, 'A217'),
   fieldVarint(6, 1)
 ]);
@@ -45,13 +48,17 @@ const position = Buffer.concat([
   fieldFloat(5, 8.5)
 ]);
 const descriptor = Buffer.concat([
-  fieldString(1, 'vehicle-123'),
-  fieldString(2, '1234')
+  fieldString(1, 'A2601'),
+  fieldString(2, 'Автобус № 2601'),
+  fieldString(3, 'CA1234AB')
 ]);
 const vehiclePosition = Buffer.concat([
   fieldBytes(1, trip),
   fieldBytes(2, position),
+  fieldVarint(3, 15),
+  fieldVarint(4, 1),
   fieldVarint(5, vehicleTimestamp),
+  fieldString(7, '0123'),
   fieldBytes(8, descriptor)
 ]);
 const entity = Buffer.concat([
@@ -74,16 +81,75 @@ assert.equal(window.GTSOFIA_GTFS_RT.decode(feedMessage).length, 1);
 const feedWithoutHeader = window.GTSOFIA_GTFS_RT.decodeFeed(fieldBytes(2, entity));
 assert.equal(feedWithoutHeader.timestamp, null);
 assert.equal(feedWithoutHeader.vehicles[0].timestamp, vehicleTimestamp);
-assert.equal(decoded[0].id, 'vehicle-123');
-assert.equal(decoded[0].cgm_id, 'vehicle-123');
-assert.equal(decoded[0].inv_number, '1234');
+assert.equal(decoded[0].id, 'A2601');
+assert.equal(decoded[0].cgm_id, 'A2601');
+assert.equal(decoded[0].inv_number, '2601');
+assert.equal(decoded[0].inventory_number, '2601');
+assert.equal(decoded[0].vehicle_label, 'Автобус № 2601');
+assert.equal(decoded[0].license_plate, 'CA1234AB');
 assert.equal(decoded[0].gtfs_route_id, 'A217');
 assert.equal(decoded[0].trip_id, 'trip-123');
 assert.equal(decoded[0].direction_id, 1);
+assert.equal(decoded[0].current_stop_sequence, 15);
+assert.equal(decoded[0].current_status, 1);
+assert.equal(decoded[0].stop_id, '0123');
 assert.equal(decoded[0].timestamp, vehicleTimestamp);
 assert.ok(Math.abs(decoded[0].coords.lat - 42.6977) < 0.00001);
 assert.ok(Math.abs(decoded[0].coords.lon - 23.3219) < 0.00001);
-assert.equal(decoded[0].speed, 30.6);
+// CGM sends km/h in Position.speed despite the GTFS-RT field definition (m/s).
+assert.equal(decoded[0].speed, 8.5);
+assert.equal(decoded[0].speed_unit, 'km/h');
+assert.deepEqual(decoded[0].inventory_candidates.slice(0, 1), ['2601']);
 assert.equal(decoded[0].bearing, 180);
+// Some official feed entries omit vehicle.label; in that case the CGM-style
+// vehicle.id still provides the inventory suffix used by the local model table.
+const descriptorWithoutLabel = fieldBytes(1, Buffer.from('A2601'));
+const vehiclePositionWithoutLabel = Buffer.concat([
+  fieldBytes(1, trip),
+  fieldBytes(2, position),
+  fieldVarint(5, vehicleTimestamp),
+  fieldBytes(8, descriptorWithoutLabel)
+]);
+const entityWithoutLabel = Buffer.concat([
+  fieldString(1, 'entity-no-label'),
+  fieldBytes(4, vehiclePositionWithoutLabel)
+]);
+const feedWithoutLabel = window.GTSOFIA_GTFS_RT.decodeFeed(Buffer.concat([
+  fieldBytes(1, header),
+  fieldBytes(2, entityWithoutLabel)
+]));
+assert.equal(feedWithoutLabel.vehicles[0].inv_number, '2601');
 
-console.log('gtfs-realtime: official vehicle-position protobuf decoding passed');
+const resolvedBusModel = window.GTSOFIA_VEHICLE_MODELS.get_vehicle_model({
+  type: 'bus', inv_number: decoded[0].inv_number, cgm_id: decoded[0].cgm_id
+});
+assert.equal(resolvedBusModel.id, 'neoplan_dd');
+assert.ok(resolvedBusModel.extras.includes('double_decker'));
+
+const stopTimeUpdate = Buffer.concat([
+  fieldVarint(1, 16),
+  fieldBytes(2, fieldVarint(2, feedTimestamp + 180)),
+  fieldString(4, '0124')
+]);
+const tripUpdate = Buffer.concat([
+  fieldBytes(1, trip),
+  fieldBytes(2, stopTimeUpdate),
+  fieldVarint(4, feedTimestamp - 2)
+]);
+const tripUpdateEntity = Buffer.concat([
+  fieldString(1, 'trip-update-123'),
+  fieldBytes(3, tripUpdate)
+]);
+const tripUpdatesFeed = Buffer.concat([
+  fieldBytes(1, header),
+  fieldBytes(2, tripUpdateEntity)
+]);
+const tripUpdates = window.GTSOFIA_GTFS_RT.decodeTripUpdates(tripUpdatesFeed);
+assert.equal(tripUpdates.timestamp, feedTimestamp);
+assert.equal(tripUpdates.updates.length, 1);
+assert.equal(tripUpdates.updates[0].trip.trip_id, 'trip-123');
+assert.equal(tripUpdates.updates[0].stop_time_updates[0].stop_sequence, 16);
+assert.equal(tripUpdates.updates[0].stop_time_updates[0].stop_id, '0124');
+assert.equal(tripUpdates.updates[0].stop_time_updates[0].arrival.time, feedTimestamp + 180);
+
+console.log('gtfs-realtime: vehicle positions, fleet identity, stop metadata and trip updates passed');
