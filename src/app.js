@@ -6,7 +6,10 @@
   const SOFIA_ZOOM = CONFIG.mapZoom || 13;
   const STALE_AFTER = CONFIG.refreshStaleAfterMs || 120_000;
   const STALE_AFTER_SECONDS = STALE_AFTER / 1000;
-  const RECONNECT_DELAY = CONFIG.reconnectDelayMs || 2500;
+  const RECONNECT_DELAY = CONFIG.reconnectDelayMs || 3000;
+  const FEED_POLL_INTERVAL = Number(CONFIG.sources?.gtfs?.pollIntervalMs) || 5000;
+  const FEED_REQUEST_TIMEOUT = Number(CONFIG.sources?.gtfs?.requestTimeoutMs) || 12000;
+  const FEED_MAX_RETRY_DELAY = Number(CONFIG.sources?.gtfs?.maxRetryDelayMs) || 60000;
   const MIN_ACTIVE_SPEED = Number(CONFIG.minActiveSpeed) || 3;
   const TYPE_NAMES = { bus: 'Автобус', tram: 'Трамвай', trolley: 'Тролейбус', other: 'Транспорт' };
   const TYPE_COLORS = { bus: '#BE1E2D', tram: '#F7941D', trolley: '#27AAE1', other: '#111827' };
@@ -35,9 +38,11 @@
     tramCompositions: [],
     expectedModelRules: [],
     depotRules: [],
-    socket: null,
-    socketGeneration: 0,
-    reconnectTimer: null,
+    feedGeneration: 0,
+    feedTimer: null,
+    feedRetryTimer: null,
+    feedRequestController: null,
+    feedFailures: 0,
     source: 'gtfs',
     view: 'vehicles',
     unexpectedOnly: false,
@@ -1970,67 +1975,114 @@
     return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
   }
 
-  function scheduleSocketReconnect(generation, message) {
-    if (generation !== state.socketGeneration || state.reconnectTimer !== null) return;
-    setConnection('error', message || 'Ще опитаме повторно автоматично');
-    state.reconnectTimer = setTimeout(() => {
-      state.reconnectTimer = null;
-      if (generation === state.socketGeneration) connectSocket();
-    }, RECONNECT_DELAY);
+  function clearFeedTimers() {
+    clearTimeout(state.feedTimer);
+    clearTimeout(state.feedRetryTimer);
+    state.feedTimer = null;
+    state.feedRetryTimer = null;
+    if (state.feedRequestController) {
+      state.feedRequestController.abort();
+      state.feedRequestController = null;
+    }
   }
 
-  function connectSocket() {
-    if (!window.WebSocket) {
-      setConnection('error', 'Браузърът не поддържа WebSocket.');
-      return;
-    }
-    // This app deliberately uses the same GTFS endpoint as the reference map.
+  function scheduleFeedRetry(generation, message) {
+    if (generation !== state.feedGeneration || state.feedRetryTimer !== null) return;
+    state.feedFailures += 1;
+    const backoff = Math.min(
+      FEED_MAX_RETRY_DELAY,
+      RECONNECT_DELAY * (2 ** Math.min(state.feedFailures - 1, 5))
+    );
+    const detail = state.feedFailures > 1
+      ? `${message} · нов опит след ${Math.ceil(backoff / 1000)} сек.`
+      : message;
+    setConnection('error', detail);
+    state.feedRetryTimer = setTimeout(() => {
+      state.feedRetryTimer = null;
+      if (generation === state.feedGeneration) pollVehiclePositions(generation);
+    }, backoff);
+  }
+
+  async function pollVehiclePositions(generation) {
+    if (generation !== state.feedGeneration) return;
+
     const sourceConfig = CONFIG.sources?.gtfs;
     if (!sourceConfig?.url) {
-      setConnection('error', 'Не е конфигуриран GTFS WebSocket източник.');
+      setConnection('error', 'Не е конфигуриран официалният GTFS-Realtime адрес.');
+      return;
+    }
+    if (!window.GTSOFIA_GTFS_RT?.decodeFeed) {
+      setConnection('error', 'GTFS-Realtime декодерът не е зареден.');
       return;
     }
 
-    clearTimeout(state.reconnectTimer);
-    state.reconnectTimer = null;
-    const generation = ++state.socketGeneration;
-    if (state.socket) {
-      const previous = state.socket;
-      previous.onclose = null;
-      previous.onerror = null;
-      previous.onmessage = null;
-      previous.close();
-      state.socket = null;
-    }
-
+    const controller = new AbortController();
+    state.feedRequestController = controller;
+    const timeoutId = setTimeout(() => controller.abort(), FEED_REQUEST_TIMEOUT);
     setConnection('connecting', `Източник: ${sourceConfig.label}`);
+
     try {
-      const socket = new WebSocket(sourceConfig.url);
-      state.socket = socket;
-      socket.onopen = () => {
-        if (generation !== state.socketGeneration) return;
-        setConnection('connected', `Връзка с ${sourceConfig.label} · изчакване на позиции`);
-      };
-      socket.onmessage = (event) => {
-        if (generation !== state.socketGeneration) return;
-        try {
-          receiveSnapshot(JSON.parse(event.data));
-        } catch (error) {
-          console.warn('Неразпознато GTFS live съобщение:', error);
-        }
-      };
-      socket.onerror = () => {
-        if (generation !== state.socketGeneration) return;
-        scheduleSocketReconnect(generation, 'Временно прекъсване на GTFS потока');
-      };
-      socket.onclose = () => {
-        if (generation !== state.socketGeneration) return;
-        scheduleSocketReconnect(generation, 'GTFS връзката прекъсна; ще опитаме повторно');
-      };
+      const response = await fetch(sourceConfig.url, {
+        method: 'GET',
+        mode: 'cors',
+        credentials: 'omit',
+        cache: 'no-store',
+        headers: { Accept: 'application/x-protobuf, application/octet-stream' },
+        signal: controller.signal
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+      const content = await response.arrayBuffer();
+      if (!content.byteLength) throw new Error('Официалният поток върна празен отговор.');
+      const feed = window.GTSOFIA_GTFS_RT.decodeFeed(content);
+      if (!feed || !Array.isArray(feed.vehicles)) throw new Error('GTFS-Realtime потокът е в неочакван формат.');
+      const sourceTimestamp = feed.vehicles.reduce((latest, vehicle) => {
+        const timestamp = Number(vehicle.timestamp);
+        return Number.isFinite(timestamp) && timestamp > latest ? timestamp : latest;
+      }, Number(feed.timestamp) > 0 ? Number(feed.timestamp) : 0);
+      if (!Number.isFinite(sourceTimestamp) || sourceTimestamp <= 0) {
+        throw new Error('Официалният поток няма валиден час на генериране.');
+      }
+      const feedAgeSeconds = Date.now() / 1000 - sourceTimestamp;
+      if (feedAgeSeconds > STALE_AFTER_SECONDS) {
+        throw new Error(`Официалният поток е остарял (${Math.floor(feedAgeSeconds)} сек.).`);
+      }
+      if (generation !== state.feedGeneration) return;
+
+      state.feedFailures = 0;
+      receiveSnapshot(feed.vehicles);
+      state.feedTimer = setTimeout(() => {
+        state.feedTimer = null;
+        pollVehiclePositions(generation);
+      }, FEED_POLL_INTERVAL);
     } catch (error) {
-      console.error('Неуспешна GTFS WebSocket връзка:', error);
-      scheduleSocketReconnect(generation, 'Неуспешна GTFS връзка. Повторен опит след малко.');
+      if (generation !== state.feedGeneration) return;
+      const aborted = error?.name === 'AbortError';
+      const message = aborted
+        ? 'Официалният API не отговори навреме.'
+        : error instanceof TypeError
+          ? 'Неуспешен достъп до официалния API (мрежа или CORS).'
+          : `Официалният GTFS-Realtime поток е недостъпен: ${error.message || 'неизвестна грешка'}`;
+      console.warn('Проблем при получаване на официалните GTFS-Realtime позиции:', error);
+      scheduleFeedRetry(generation, message);
+    } finally {
+      clearTimeout(timeoutId);
+      if (state.feedRequestController === controller) state.feedRequestController = null;
     }
+  }
+
+  function connectLiveFeed() {
+    clearFeedTimers();
+    const generation = ++state.feedGeneration;
+    state.feedFailures = 0;
+    const sourceConfig = CONFIG.sources?.gtfs;
+    if (!sourceConfig?.url) {
+      setConnection('error', 'Не е конфигуриран официалният GTFS-Realtime адрес.');
+      return;
+    }
+    state.source = 'gtfs';
+    setConnection('connecting', `Свързване с ${sourceConfig.label}…`);
+    pollVehiclePositions(generation);
   }
 
   function focusVehicle(id) {
@@ -2225,7 +2277,7 @@
         renderVehicleList();
       });
     });
-    $('reconnect-button')?.addEventListener('click', () => connectSocket());
+    $('reconnect-button')?.addEventListener('click', () => connectLiveFeed());
     state.source = 'gtfs';
     const sourceFilter = $('source-filter');
     if (sourceFilter) {
@@ -2289,7 +2341,7 @@
       setConnection('error', 'GTFS картографските данни не се заредиха; live свързването е спряно.');
       return;
     }
-    connectSocket();
+    connectLiveFeed();
   }
 
   window.addEventListener('DOMContentLoaded', init, { once: true });

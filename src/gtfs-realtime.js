@@ -141,7 +141,7 @@
     return raw;
   }
 
-  function decode(input) {
+  function decodeFeed(input) {
     const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
     let feedTimestamp = null;
     const entities = [];
@@ -149,8 +149,15 @@
       if (field === 1 && wire === 2) feedTimestamp = parseHeader(value).timestamp ?? feedTimestamp;
       else if (field === 2 && wire === 2) entities.push(value);
     });
-    return entities.map((entity) => parseEntity(entity, feedTimestamp)).filter(Boolean);
+    return {
+      timestamp: feedTimestamp,
+      vehicles: entities.map((entity) => parseEntity(entity, feedTimestamp)).filter(Boolean)
+    };
   }
 
-  window.GTSOFIA_GTFS_RT = { decode };
+  function decode(input) {
+    return decodeFeed(input).vehicles;
+  }
+
+  window.GTSOFIA_GTFS_RT = { decode, decodeFeed };
 })();
