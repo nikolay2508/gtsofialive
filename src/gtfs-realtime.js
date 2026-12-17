@@ -1,7 +1,12 @@
+/* Official Sofia Traffic GTFS-Realtime decoder.
+ * GTFS-Realtime Position.speed is specified in metres per second; this module
+ * normalises it to km/h before handing records to the map application.
+ */
 (() => {
   'use strict';
 
-  const decoder = new TextDecoder();
+  const textDecoder = new TextDecoder();
+  const SPEED_MPS_TO_KMH = 3.6;
 
   function readVarint(state) {
     let result = 0n;
@@ -50,12 +55,15 @@
   }
 
   const asNumber = (value) => value === undefined || value === null ? null : Number(value);
-  const asString = (value) => value instanceof Uint8Array ? decoder.decode(value) : '';
+  const asString = (value) => value instanceof Uint8Array ? textDecoder.decode(value) : '';
+  const finite = (value) => value !== null && value !== undefined && String(value).trim() !== '' && Number.isFinite(Number(value));
 
   function parseHeader(bytes) {
     const header = {};
     readFields(bytes, (field, wire, value) => {
       if (field === 3 && wire === 0) header.timestamp = asNumber(value);
+      else if (field === 1 && wire === 2) header.gtfs_realtime_version = asString(value);
+      else if (field === 2 && wire === 0) header.incrementality = asNumber(value);
     });
     return header;
   }
@@ -64,6 +72,9 @@
     const trip = {};
     readFields(bytes, (field, wire, value) => {
       if (wire === 2 && field === 1) trip.trip_id = asString(value);
+      else if (wire === 2 && field === 2) trip.start_time = asString(value);
+      else if (wire === 2 && field === 3) trip.start_date = asString(value);
+      else if (wire === 0 && field === 4) trip.schedule_relationship = asNumber(value);
       else if (wire === 2 && field === 5) trip.route_id = asString(value);
       else if (wire === 0 && field === 6) trip.direction_id = asNumber(value);
     });
@@ -77,8 +88,15 @@
       if (field === 1) position.lat = value;
       else if (field === 2) position.lon = value;
       else if (field === 3) position.bearing = value;
-      else if (field === 5) position.speed = value;
+      else if (field === 5) position.speed_mps = value;
     });
+    if (finite(position.speed_mps)) {
+      position.speed = Number(position.speed_mps) * SPEED_MPS_TO_KMH;
+      position.speed_unit = 'km/h';
+    } else {
+      position.speed = null;
+      position.speed_unit = 'km/h';
+    }
     return position;
   }
 
@@ -88,8 +106,21 @@
       if (wire !== 2) return;
       if (field === 1) vehicle.id = asString(value);
       else if (field === 2) vehicle.label = asString(value);
+      else if (field === 3) vehicle.license_plate = asString(value);
     });
     return vehicle;
+  }
+
+  function extractInventoryCandidates(...values) {
+    const result = [];
+    for (const value of values) {
+      const text = String(value ?? '');
+      const matches = text.match(/\d{3,6}/g) || [];
+      for (const match of matches) {
+        if (!result.includes(match)) result.push(match);
+      }
+    }
+    return result;
   }
 
   function parseVehiclePosition(bytes, entityId, feedTimestamp) {
@@ -97,60 +128,186 @@
     readFields(bytes, (field, wire, value) => {
       if (wire === 2 && field === 1) result.trip = parseTrip(value);
       else if (wire === 2 && field === 2) result.position = parsePosition(value);
+      else if (wire === 0 && field === 3) result.current_stop_sequence = asNumber(value);
+      else if (wire === 0 && field === 4) result.current_status = asNumber(value);
       else if (wire === 0 && field === 5) result.timestamp = asNumber(value);
+      else if (wire === 2 && field === 7) result.stop_id = asString(value);
       else if (wire === 2 && field === 8) result.vehicle = parseVehicleDescriptor(value);
     });
     return result;
   }
 
-  function parseEntity(bytes, feedTimestamp) {
-    let id = '';
-    let vehicleBytes = null;
-    let deleted = false;
-    readFields(bytes, (field, wire, value) => {
-      if (field === 1 && wire === 2) id = asString(value);
-      else if (field === 2 && wire === 0) deleted = value !== 0n;
-      else if (field === 4 && wire === 2) vehicleBytes = value;
-    });
-    if (!vehicleBytes || deleted) return null;
-    const record = parseVehiclePosition(vehicleBytes, id, feedTimestamp);
-    const pos = record.position;
-    if (!pos || !Number.isFinite(pos.lat) || !Number.isFinite(pos.lon)) return null;
-    if (Math.abs(pos.lat) > 90 || Math.abs(pos.lon) > 180) return null;
+  function normaliseVehicleRecord(record) {
+    const position = record.position;
+    if (!position || !finite(position.lat) || !finite(position.lon)) return null;
+    if (Math.abs(Number(position.lat)) > 90 || Math.abs(Number(position.lon)) > 180) return null;
 
-    const vehicle = record.vehicle || {};
-    const vehicleId = String(vehicle.id || vehicle.label || id || '').trim();
-    if (!vehicleId) return null;
-    const inventory = String(vehicle.label || vehicle.id || '').trim();
+    const descriptor = record.vehicle || {};
+    const id = String(descriptor.id || descriptor.label || record.entityId || '').trim();
+    if (!id) return null;
+    const label = String(descriptor.label || '').trim();
+    const inventoryCandidates = extractInventoryCandidates(label, descriptor.id, record.entityId);
+    const inventory = inventoryCandidates[0] || '';
     const timestamp = Number(record.timestamp);
-    const raw = {
-      id: vehicleId,
-      cgm_id: vehicle.id || vehicleId,
-      vehicle_id: vehicle.id || vehicleId,
-      inv_number: inventory || vehicleId,
-      inventory_number: inventory || vehicleId,
+    const speed = finite(position.speed) ? Number(position.speed) : null;
+
+    return {
+      id,
+      cgm_id: descriptor.id || id,
+      vehicle_id: descriptor.id || id,
+      inv_number: inventory,
+      inventory_number: inventory,
+      full_inv_number: inventory,
+      inventory_candidates: inventoryCandidates,
+      vehicle_label: label,
+      license_plate: descriptor.license_plate || '',
       route_id: record.trip?.route_id || '',
       gtfs_route_id: record.trip?.route_id || '',
       trip_id: record.trip?.trip_id || '',
       direction_id: record.trip?.direction_id,
-      coords: { lat: pos.lat, lon: pos.lon },
+      coords: { lat: Number(position.lat), lon: Number(position.lon) },
       timestamp: Number.isFinite(timestamp) && timestamp > 0 ? timestamp : null,
-      speed: Number.isFinite(pos.speed) ? pos.speed * 3.6 : null,
-      bearing: Number.isFinite(pos.bearing) ? pos.bearing : null
+      speed,
+      speed_mps: finite(position.speed_mps) ? Number(position.speed_mps) : null,
+      speed_unit: 'km/h',
+      bearing: finite(position.bearing) ? Number(position.bearing) : null,
+      current_stop_sequence: record.current_stop_sequence ?? null,
+      current_status: record.current_status ?? 2,
+      stop_id: record.stop_id || '',
+      // INCOMING_AT / IN_TRANSIT_TO mean the referenced stop is the one ahead.
+      // STOPPED_AT is handled using the following trip-update stop instead.
+      next_stop: record.current_status === 1 ? '' : (record.stop_id || '')
     };
-    return raw;
+  }
+
+  function parseStopTimeEvent(bytes) {
+    const event = {};
+    readFields(bytes, (field, wire, value) => {
+      if (wire === 0 && field === 1) event.delay = asNumber(value);
+      else if (wire === 0 && field === 2) event.time = asNumber(value);
+      else if (wire === 0 && field === 3) event.uncertainty = asNumber(value);
+    });
+    return event;
+  }
+
+  function parseStopTimeUpdate(bytes) {
+    const update = {};
+    readFields(bytes, (field, wire, value) => {
+      if (wire === 0 && field === 1) update.stop_sequence = asNumber(value);
+      else if (wire === 2 && field === 2) update.arrival = parseStopTimeEvent(value);
+      else if (wire === 2 && field === 3) update.departure = parseStopTimeEvent(value);
+      else if (wire === 2 && field === 4) update.stop_id = asString(value);
+      else if (wire === 0 && field === 5) update.schedule_relationship = asNumber(value);
+    });
+    return update;
+  }
+
+  function parseTripUpdate(bytes) {
+    const update = { trip: {}, stop_time_updates: [] };
+    readFields(bytes, (field, wire, value) => {
+      if (wire === 2 && field === 1) update.trip = parseTrip(value);
+      else if (wire === 2 && field === 2) update.stop_time_updates.push(parseStopTimeUpdate(value));
+      else if (wire === 0 && field === 4) update.timestamp = asNumber(value);
+      else if (wire === 0 && field === 5) update.delay = asNumber(value);
+    });
+    update.stop_time_updates.sort((a, b) => {
+      const left = Number.isFinite(a.stop_sequence) ? a.stop_sequence : Number.MAX_SAFE_INTEGER;
+      const right = Number.isFinite(b.stop_sequence) ? b.stop_sequence : Number.MAX_SAFE_INTEGER;
+      return left - right;
+    });
+    return update;
+  }
+
+  function parseEntity(bytes, feedTimestamp) {
+    let id = '';
+    let vehicleBytes = null;
+    let tripUpdateBytes = null;
+    let deleted = false;
+    readFields(bytes, (field, wire, value) => {
+      if (field === 1 && wire === 2) id = asString(value);
+      else if (field === 2 && wire === 0) deleted = value !== 0n;
+      else if (field === 3 && wire === 2) tripUpdateBytes = value;
+      else if (field === 4 && wire === 2) vehicleBytes = value;
+    });
+    if (deleted) return null;
+    if (vehicleBytes) {
+      const record = parseVehiclePosition(vehicleBytes, id, feedTimestamp);
+      return { kind: 'vehicle', record: normaliseVehicleRecord(record) };
+    }
+    if (tripUpdateBytes) return { kind: 'trip_update', record: parseTripUpdate(tripUpdateBytes) };
+    return null;
+  }
+
+  function decodeFeed(input) {
+    const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+    let header = {};
+    const entities = [];
+    readFields(bytes, (field, wire, value) => {
+      if (field === 1 && wire === 2) header = parseHeader(value);
+      else if (field === 2 && wire === 2) entities.push(value);
+    });
+    const parsed = entities.map((entity) => parseEntity(entity, header.timestamp)).filter(Boolean);
+    return {
+      timestamp: header.timestamp ?? null,
+      header,
+      vehicles: parsed.filter((item) => item.kind === 'vehicle').map((item) => item.record).filter(Boolean),
+      updates: parsed.filter((item) => item.kind === 'trip_update').map((item) => item.record)
+    };
   }
 
   function decode(input) {
-    const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
-    let feedTimestamp = null;
-    const entities = [];
-    readFields(bytes, (field, wire, value) => {
-      if (field === 1 && wire === 2) feedTimestamp = parseHeader(value).timestamp ?? feedTimestamp;
-      else if (field === 2 && wire === 2) entities.push(value);
-    });
-    return entities.map((entity) => parseEntity(entity, feedTimestamp)).filter(Boolean);
+    return decodeFeed(input).vehicles;
   }
 
-  window.GTSOFIA_GTFS_RT = { decode };
+  function decodeTripUpdates(input) {
+    const feed = decodeFeed(input);
+    return { timestamp: feed.timestamp, updates: feed.updates };
+  }
+
+  function getNextStopId(vehicle, tripUpdate) {
+    if (!vehicle) return '';
+    const currentStopId = String(vehicle.stop_id || '').trim();
+    const status = vehicle.current_status === null || vehicle.current_status === undefined
+      ? 2 : Number(vehicle.current_status);
+    const currentSequence = finite(vehicle.current_stop_sequence)
+      ? Number(vehicle.current_stop_sequence) : null;
+    const stops = Array.isArray(tripUpdate?.stop_time_updates)
+      ? tripUpdate.stop_time_updates.filter((item) => item && item.stop_id)
+      : [];
+
+    // GTFS-RT status 0 = INCOMING_AT, 2 = IN_TRANSIT_TO. stop_id identifies
+    // the stop the vehicle is approaching / travelling towards in both cases.
+    if ((status === 0 || status === 2) && currentStopId) return currentStopId;
+
+    if (status === 1) {
+      if (currentSequence !== null) {
+        const nextBySequence = stops.find((item) => Number.isFinite(item.stop_sequence) &&
+          Number(item.stop_sequence) > currentSequence);
+        if (nextBySequence) return String(nextBySequence.stop_id);
+      }
+      if (currentStopId) {
+        const currentIndex = stops.findIndex((item) => String(item.stop_id) === currentStopId);
+        if (currentIndex >= 0 && stops[currentIndex + 1]) return String(stops[currentIndex + 1].stop_id);
+      }
+      if (stops.length) return String(stops[0].stop_id);
+    }
+
+    // Tolerate producers that omit current_status or current stop sequence.
+    if (currentStopId) return currentStopId;
+    if (currentSequence !== null) {
+      const next = stops.find((item) => Number.isFinite(item.stop_sequence) &&
+        Number(item.stop_sequence) >= currentSequence);
+      if (next) return String(next.stop_id);
+    }
+    return stops[0] ? String(stops[0].stop_id) : '';
+  }
+
+  window.GTSOFIA_GTFS_RT = {
+    decode,
+    decodeFeed,
+    decodeTripUpdates,
+    getNextStopId,
+    extractInventoryCandidates,
+    speedMpsToKmh: (speed) => finite(speed) ? Number(speed) * SPEED_MPS_TO_KMH : null
+  };
 })();

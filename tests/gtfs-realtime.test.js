@@ -96,9 +96,11 @@ assert.equal(decoded[0].stop_id, '0123');
 assert.equal(decoded[0].timestamp, vehicleTimestamp);
 assert.ok(Math.abs(decoded[0].coords.lat - 42.6977) < 0.00001);
 assert.ok(Math.abs(decoded[0].coords.lon - 23.3219) < 0.00001);
-// CGM sends km/h in Position.speed despite the GTFS-RT field definition (m/s).
-assert.equal(decoded[0].speed, 8.5);
+// GTFS-RT Position.speed is m/s and the application-facing value is converted to km/h.
+assert.ok(Math.abs(decoded[0].speed - 30.6) < 0.0001);
+assert.equal(decoded[0].speed_mps, 8.5);
 assert.equal(decoded[0].speed_unit, 'km/h');
+assert.equal(window.GTSOFIA_GTFS_RT.speedMpsToKmh(10), 36);
 assert.deepEqual(decoded[0].inventory_candidates.slice(0, 1), ['2601']);
 assert.equal(decoded[0].bearing, 180);
 // Some official feed entries omit vehicle.label; in that case the CGM-style
@@ -151,5 +153,11 @@ assert.equal(tripUpdates.updates[0].trip.trip_id, 'trip-123');
 assert.equal(tripUpdates.updates[0].stop_time_updates[0].stop_sequence, 16);
 assert.equal(tripUpdates.updates[0].stop_time_updates[0].stop_id, '0124');
 assert.equal(tripUpdates.updates[0].stop_time_updates[0].arrival.time, feedTimestamp + 180);
+assert.equal(window.GTSOFIA_GTFS_RT.getNextStopId({
+  current_status: 1, current_stop_sequence: 15, stop_id: '0123'
+}, tripUpdates.updates[0]), '0124');
+assert.equal(window.GTSOFIA_GTFS_RT.getNextStopId({
+  current_status: 2, current_stop_sequence: 15, stop_id: '0123'
+}, tripUpdates.updates[0]), '0123');
 
 console.log('gtfs-realtime: vehicle positions, fleet identity, stop metadata and trip updates passed');
