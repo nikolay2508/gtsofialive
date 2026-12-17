@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-SOURCE_URL = "https://gtfs.sofiatraffic.bg/api/v1/static?file=stops.txt"
+SOURCE_URL = "https://gtfs.sofiatraffic.bg/api/v1/static"
 USER_AGENT = "GTSOFIA-Live-GTFS-Stop-Index/1.0"
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_OUTPUT = ROOT / "data" / "gtfs-stop-index.json"
@@ -29,7 +29,7 @@ def fetch_stops_payload(url: str = SOURCE_URL) -> bytes:
         url,
         headers={
             "User-Agent": USER_AGENT,
-            "Accept": "text/csv, application/zip, application/octet-stream, */*",
+            "Accept": "application/zip, application/octet-stream, text/csv, */*",
         },
     )
     try:

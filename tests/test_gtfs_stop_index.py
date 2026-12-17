@@ -43,3 +43,7 @@ def test_parse_stops_rejects_partial_feed():
         assert "изглежда непълен" in str(error)
     else:
         raise AssertionError("Expected the partial GTFS stops file to be rejected")
+
+
+def test_source_url_downloads_full_official_static_archive():
+    assert module.SOURCE_URL == "https://gtfs.sofiatraffic.bg/api/v1/static"

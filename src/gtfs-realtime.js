@@ -1,12 +1,16 @@
 /* Official Sofia Traffic GTFS-Realtime decoder.
- * GTFS-Realtime Position.speed is specified in metres per second; this module
- * normalises it to km/h before handing records to the map application.
+ * Important source-specific exception: Sofia's producer currently encodes
+ * Position.speed values in km/h, although GTFS-Realtime specifies m/s.
+ * Keep the published value unchanged; converting it by 3.6 overstates speed.
  */
 (() => {
   'use strict';
 
   const textDecoder = new TextDecoder();
-  const SPEED_MPS_TO_KMH = 3.6;
+  const SOFIA_FEED_SPEED_UNIT = 'km/h';
+  // The archived Sofia feed contains a tiny number of gross outliers above
+  // 100 km/h (including readings up to 174 km/h). Suppress these values.
+  const MAX_PLAUSIBLE_SPEED_KMH = 100;
 
   function readVarint(state) {
     let result = 0n;
@@ -57,6 +61,11 @@
   const asNumber = (value) => value === undefined || value === null ? null : Number(value);
   const asString = (value) => value instanceof Uint8Array ? textDecoder.decode(value) : '';
   const finite = (value) => value !== null && value !== undefined && String(value).trim() !== '' && Number.isFinite(Number(value));
+  const normalizeSofiaFeedSpeed = (value) => {
+    if (!finite(value)) return null;
+    const speed = Number(value);
+    return speed >= 0 && speed <= MAX_PLAUSIBLE_SPEED_KMH ? speed : null;
+  };
 
   function parseHeader(bytes) {
     const header = {};
@@ -88,15 +97,14 @@
       if (field === 1) position.lat = value;
       else if (field === 2) position.lon = value;
       else if (field === 3) position.bearing = value;
-      else if (field === 5) position.speed_mps = value;
+      else if (field === 5) position.speed_source_value = value;
     });
-    if (finite(position.speed_mps)) {
-      position.speed = Number(position.speed_mps) * SPEED_MPS_TO_KMH;
-      position.speed_unit = 'km/h';
-    } else {
-      position.speed = null;
-      position.speed_unit = 'km/h';
-    }
+
+    // The Sofia feed's field 5 is empirically published in km/h, despite the
+    // GTFS-RT schema specifying m/s. Do not apply the generic GTFS conversion.
+    position.speed_kmh = normalizeSofiaFeedSpeed(position.speed_source_value);
+    position.speed_is_outlier = finite(position.speed_source_value) && position.speed_kmh === null;
+    position.speed_unit = SOFIA_FEED_SPEED_UNIT;
     return position;
   }
 
@@ -149,7 +157,7 @@
     const inventoryCandidates = extractInventoryCandidates(label, descriptor.id, record.entityId);
     const inventory = inventoryCandidates[0] || '';
     const timestamp = Number(record.timestamp);
-    const speed = finite(position.speed) ? Number(position.speed) : null;
+    const speed = finite(position.speed_kmh) ? Number(position.speed_kmh) : null;
 
     return {
       id,
@@ -168,8 +176,10 @@
       coords: { lat: Number(position.lat), lon: Number(position.lon) },
       timestamp: Number.isFinite(timestamp) && timestamp > 0 ? timestamp : null,
       speed,
-      speed_mps: finite(position.speed_mps) ? Number(position.speed_mps) : null,
-      speed_unit: 'km/h',
+      speed_kmh: speed,
+      speed_source_value: finite(position.speed_source_value) ? Number(position.speed_source_value) : null,
+      speed_is_outlier: Boolean(position.speed_is_outlier),
+      speed_unit: SOFIA_FEED_SPEED_UNIT,
       bearing: finite(position.bearing) ? Number(position.bearing) : null,
       current_stop_sequence: record.current_stop_sequence ?? null,
       current_status: record.current_status ?? 2,
@@ -308,6 +318,6 @@
     decodeTripUpdates,
     getNextStopId,
     extractInventoryCandidates,
-    speedMpsToKmh: (speed) => finite(speed) ? Number(speed) * SPEED_MPS_TO_KMH : null
+    normalizeSofiaFeedSpeed
   };
 })();

@@ -45,7 +45,7 @@ const position = Buffer.concat([
   fieldFloat(1, 42.6977),
   fieldFloat(2, 23.3219),
   fieldFloat(3, 180),
-  fieldFloat(5, 8.5)
+  fieldFloat(5, 19)
 ]);
 const descriptor = Buffer.concat([
   fieldString(1, 'A2601'),
@@ -96,11 +96,15 @@ assert.equal(decoded[0].stop_id, '0123');
 assert.equal(decoded[0].timestamp, vehicleTimestamp);
 assert.ok(Math.abs(decoded[0].coords.lat - 42.6977) < 0.00001);
 assert.ok(Math.abs(decoded[0].coords.lon - 23.3219) < 0.00001);
-// GTFS-RT Position.speed is m/s and the application-facing value is converted to km/h.
-assert.ok(Math.abs(decoded[0].speed - 30.6) < 0.0001);
-assert.equal(decoded[0].speed_mps, 8.5);
+// Sofia's GTFS-RT producer publishes this field in km/h despite the GTFS-RT
+// specification requiring m/s. Preserve the source value instead of multiplying by 3.6.
+assert.equal(decoded[0].speed, 19);
+assert.equal(decoded[0].speed_kmh, 19);
+assert.equal(decoded[0].speed_source_value, 19);
 assert.equal(decoded[0].speed_unit, 'km/h');
-assert.equal(window.GTSOFIA_GTFS_RT.speedMpsToKmh(10), 36);
+assert.equal(window.GTSOFIA_GTFS_RT.normalizeSofiaFeedSpeed(68), 68);
+assert.equal(window.GTSOFIA_GTFS_RT.normalizeSofiaFeedSpeed(174), null);
+assert.equal(window.GTSOFIA_GTFS_RT.normalizeSofiaFeedSpeed(-1), null);
 assert.deepEqual(decoded[0].inventory_candidates.slice(0, 1), ['2601']);
 assert.equal(decoded[0].bearing, 180);
 // Some official feed entries omit vehicle.label; in that case the CGM-style
@@ -160,4 +164,4 @@ assert.equal(window.GTSOFIA_GTFS_RT.getNextStopId({
   current_status: 2, current_stop_sequence: 15, stop_id: '0123'
 }, tripUpdates.updates[0]), '0123');
 
-console.log('gtfs-realtime: vehicle positions, fleet identity, stop metadata and trip updates passed');
+console.log('gtfs-realtime: Sofia speed units, vehicle positions, fleet identity, stop metadata and trip updates passed');

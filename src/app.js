@@ -370,7 +370,7 @@
       });
       if (guessedType) type = guessedType;
     }
-    const speedVal = raw.speed ?? raw.speed_kmh ?? raw.speedKmh;
+    const speedVal = raw.speed_kmh ?? raw.speedKmh ?? raw.speed;
     const speed = hasFinite(speedVal) ? Number(speedVal) : null;
     const timestampRaw = raw.timestamp ?? raw.updated_at ?? raw.updatedAt ?? raw.time ?? raw.last_update ?? raw.lastUpdate;
     const parsedTimestamp = timestampSeconds(timestampRaw);
