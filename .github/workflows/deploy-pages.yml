@@ -11,6 +11,7 @@ on:
   workflow_run:
     workflows:
       - Update static map data
+      - Update official GTFS stop index
     types:
       - completed
 
