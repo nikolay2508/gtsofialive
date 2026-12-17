@@ -643,11 +643,32 @@
   }
 
   function resolveNextStop(vehicle) {
-    const ref = cleanValue(vehicle.nextStopRef);
+    let ref = cleanValue(vehicle.nextStopRef);
+
+    // When the vehicle is currently stopped, GTFS-RT identifies the current
+    // stop in VehiclePosition.stop_id. If TripUpdates are temporarily missing,
+    // recover the next stop from the matching direction's static stop pattern.
+    if (!ref && Number(vehicle?.raw?.current_status) === 1) {
+      const currentStopRef = cleanValue(vehicle?.raw?.stop_id);
+      const direction = getVehicleRouteDirection(vehicle)?.direction;
+      const pattern = Array.isArray(direction?.pattern) ? direction.pattern : [];
+      if (currentStopRef && pattern.length) {
+        const currentIndex = pattern.findIndex((item) => directionStopMatches(currentStopRef, item));
+        const nextPatternStop = currentIndex >= 0 ? pattern[currentIndex + 1] : null;
+        ref = nextPatternStop && typeof nextPatternStop === 'object'
+          ? firstClean(nextPatternStop.stop_code, nextPatternStop.stop_id, nextPatternStop.stopCode,
+            nextPatternStop.stopId, nextPatternStop.code, nextPatternStop.id)
+          : cleanValue(nextPatternStop);
+      }
+    }
+
     if (ref) {
       const stop = stopByReference(ref);
       if (stop) return `${stop.name} [${String(stop.code).padStart(4, '0')}]`;
-      if (/^\\d{3,5}$/.test(ref)) return `Спирка [${stopCodeKey(ref)}]`;
+      // Some GTFS-RT stop IDs do not occur in the local stop catalog. Keep the
+      // next-stop row visible with the normalized stop code instead of silently
+      // dropping it from the popup.
+      if (/^\d{3,6}$/.test(ref)) return `Спирка [${stopCodeKey(ref)}]`;
     }
     return 'Няма данни за следваща спирка';
   }
@@ -1316,9 +1337,13 @@
     });
   }
 
-  function displayInventoryNumber(value) {
+  function displayInventoryNumber(value, type = '') {
     const text = cleanValue(value);
     if (/^\d{5,6}$/.test(text) && Number(text) > 9999) return String(Number(text) / 10);
+    // A subset of tram inventories are three-digit numbers represented by the
+    // upstream vehicle ID as four digits (e.g. 0660). Display the actual fleet
+    // number, while leaving buses, trolleybuses and compositions untouched.
+    if (type === 'tram' && /^0\d{3}$/.test(text)) return String(Number(text));
     return text || '—';
   }
 
@@ -1426,7 +1451,7 @@
       ? `${Math.max(0, Math.round(vehicle.speed))} km/h`
       : '';
     const model = cleanValue(vehicle.modelName);
-    const inventory = displayInventoryNumber(vehicle.inventory || vehicle.shortInventory);
+    const inventory = displayInventoryNumber(vehicle.inventory || vehicle.shortInventory, vehicle.type);
     const hasDestination = destination && destination !== 'Няма данни за дестинацията';
     const hasNextStop = nextStop && nextStop !== 'Няма данни за следваща спирка';
     const isNightBus = vehicle.type === 'bus' && /^N/i.test(line);
@@ -1577,7 +1602,7 @@
       const vehicleGrid = document.createElement('div');
       vehicleGrid.className = 'vehicle-line-group-grid';
       group.vehicles.forEach((vehicle) => {
-        const inventory = displayInventoryNumber(vehicle.shortInventory || vehicle.inventory);
+        const inventory = displayInventoryNumber(vehicle.shortInventory || vehicle.inventory, vehicle.type);
         const unusual = !isVehicleExpectedOnLine(vehicle);
         const row = document.createElement('button');
         row.type = 'button';
@@ -2105,6 +2130,35 @@
     }
     setConnection('connecting', `Свързване с ${sourceConfig.label}…`);
     pollRealtime(generation);
+  }
+
+  function focusVehicle(id) {
+    const vehicle = state.vehicles.get(String(id));
+    if (!vehicle || !state.map) return;
+    if (!vehicleMatches(vehicle)) {
+      state.selectedRoute = 'all';
+      state.query = '';
+      syncLinePickerSelection();
+      const searchInput = $('search-input');
+      if (searchInput) searchInput.value = '';
+      renderVehicleList();
+    }
+
+    state.selectedVehicleId = String(id);
+    renderSelectedVehicleRoute(vehicle, true);
+
+    // Recenter only for an explicit sidebar selection. Keep the current zoom
+    // and disable animation so nearby live markers remain visually stable.
+    state.map.setView(vehicle.coords, state.map.getZoom(), { animate: false });
+    updateVehicleMarkers();
+
+    // setView can bring an off-screen marker into the rendered bounds.
+    requestAnimationFrame(() => {
+      const currentVehicle = state.vehicles.get(String(id));
+      if (currentVehicle?.marker && state.vehicleLayer?.hasLayer(currentVehicle.marker)) {
+        currentVehicle.marker.openPopup();
+      }
+    });
   }
 
   function bindUI() {
