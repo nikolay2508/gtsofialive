@@ -39,6 +39,7 @@
     pollGeneration: 0,
     pollTimer: null,
     requestController: null,
+    vehicleDetailRequests: new Map(),
     consecutivePollFailures: 0,
     tripUpdatesByTrip: new Map(),
     tripUpdatesAt: null,
@@ -338,7 +339,7 @@
     const routeIdFields = ['cgm_route_id', 'cgmRouteId', 'route_id', 'routeId', 'gtfs_route_id', 'gtfsRouteId'];
     const routeRefFields = ['route_ref', 'routeRef', 'route_short_name', 'routeShortName', 'line', 'line_number', 'lineNumber'];
     const vehicleTypeFields = ['type', 'vehicle_type', 'vehicleType', 'transport_type', 'transportType', 'category', 'route_type', 'routeType'];
-    const destinationStopFields = ['destination_stop', 'destinationStop', 'destination_stop_code', 'destinationStopCode'];
+    const destinationStopFields = ['destination_stop', 'destinationStop', 'destination_stop_code', 'destinationStopCode', 'destination_stop_id', 'destinationStopId'];
     const nextStopFields = ['next_stop', 'nextStop', 'next_stop_code', 'nextStopCode'];
     const destinationFields = ['trip_headsign', 'tripHeadsign', 'destination', 'headsign'];
     const hasRouteIdField = hasOwnAny(raw, routeIdFields) || hasOwnAny(raw.route, ['route_id', 'gtfs_route_id']);
@@ -350,6 +351,8 @@
     const directionIdFields = ['direction_id', 'directionId', 'direction_key', 'directionKey', 'route_direction_id', 'routeDirectionId'];
     const hasDirectionIdField = hasOwnAny(raw, directionIdFields) || /^D\d+$/i.test(cleanValue(raw.direction));
     const hasDestinationField = hasOwnAny(raw, destinationFields) || (Object.prototype.hasOwnProperty.call(raw, 'direction') && !/^D\d+$/i.test(cleanValue(raw.direction)));
+    const hasTripIdField = hasOwnAny(raw, ['trip_id', 'tripId']) || hasOwnAny(raw.trip, ['trip_id']);
+    const tripId = firstClean(raw.trip_id, raw.tripId, raw.trip?.trip_id);
     const idBasedInventory = /^\d{3,6}$/.test(rawId) ? rawId : null;
     const override = getOverride(routeId);
     const explicitRef = firstClean(raw.route_ref, raw.routeRef, raw.route_short_name, raw.routeShortName, raw.line, raw.line_number, raw.lineNumber, raw.route?.route_short_name);
@@ -403,6 +406,8 @@
       id: String(rawId),
       cgmId: firstClean(raw.cgm_id, raw.vehicle_id, raw.vehicleId, raw.id, rawId),
       routeId,
+      tripId,
+      hasTripIdField,
       gtfsRouteId: route?.route_id ? String(route.route_id) : '',
       routeRef: ref,
       normalizedRef,
@@ -534,12 +539,15 @@
       (incoming.hasRouteRefField && incoming.normalizedRef && previous.normalizedRef && incoming.normalizedRef !== previous.normalizedRef) ||
       (incoming.hasRouteIdField && incoming.routeId && previous.routeId && incoming.routeId !== previous.routeId)
     );
+    const tripChanged = Boolean(incoming.tripId && previous.tripId && incoming.tripId !== previous.tripId);
+    const tripCleared = Boolean(incoming.hasTripIdField && !incoming.tripId && previous.tripId);
+    const clearTripDetails = tripChanged || tripCleared;
     const clearRouteAssignment = Boolean(
       incoming.hasExplicitNoRoute || (routeChanged && !cleanValue(incoming.routeRef))
     );
 
     const preserveWhenMissing = [
-      'cgmId', 'inventory', 'shortInventory', 'speed', 'timestamp', 'car',
+      'cgmId', 'inventory', 'shortInventory', 'timestamp', 'car',
       'occupancy', 'scheduledTime', 'delay', 'bearing', 'hasSourceTimestamp', 'modelName'
     ];
     for (const key of preserveWhenMissing) {
@@ -579,14 +587,36 @@
         merged.assignedToRoute = true;
       }
 
-      // Empty/null fields fluctuate in partial GTFS snapshots. Preserve the
-      // last useful value while the vehicle remains on the same route; clear
-      // those fields when a real route change is detected.
-      if (!cleanValue(incoming.destination)) merged.destination = routeChanged ? '' : previous.destination;
-      if (!cleanValue(incoming.destinationStopRef)) merged.destinationStopRef = routeChanged ? null : previous.destinationStopRef;
-      if (!cleanValue(incoming.nextStopRef)) merged.nextStopRef = routeChanged ? null : previous.nextStopRef;
-      if (!cleanValue(incoming.directionId)) merged.directionId = routeChanged ? '' : previous.directionId;
+      // A new trip on the same line is a new piece of service: never carry its
+      // destination, terminal stop, next stop or direction from the old trip.
+      if (clearTripDetails) {
+        merged.destination = cleanValue(incoming.destination) || '';
+        merged.destinationStopRef = cleanValue(incoming.destinationStopRef) || null;
+        merged.nextStopRef = cleanValue(incoming.nextStopRef) || null;
+        merged.directionId = cleanValue(incoming.directionId) || '';
+      } else {
+        // Preserve only fields omitted by a partial record. Explicitly present
+        // empty fields in a timestamped GTFS snapshot mean "no current value".
+        if (!cleanValue(incoming.destination)) {
+          merged.destination = incoming.hasDestinationField ? '' : previous.destination;
+        }
+        if (!cleanValue(incoming.destinationStopRef)) {
+          merged.destinationStopRef = incoming.hasDestinationStopField ? null : previous.destinationStopRef;
+        }
+        if (!cleanValue(incoming.nextStopRef)) {
+          merged.nextStopRef = incoming.hasNextStopField ? null : previous.nextStopRef;
+        }
+        if (!cleanValue(incoming.directionId)) {
+          merged.directionId = incoming.hasDirectionIdField ? '' : previous.directionId;
+        }
+      }
     }
+
+    // Position.speed is optional in GTFS-RT. A timestamped full position
+    // without a valid speed must clear the old reading, not keep showing it.
+    if (incoming.speed === null && !incoming.hasSourceTimestamp) merged.speed = previous.speed;
+    if (incoming.hasTripIdField && !incoming.tripId) merged.tripId = '';
+    else if (!incoming.tripId && !incoming.hasTripIdField) merged.tripId = previous.tripId || '';
 
     // Partial feed messages can omit type/model. Do not erase resolved metadata
     // unless the route or route assignment genuinely changed.
@@ -1005,6 +1035,11 @@
         display: -webkit-box; min-width: 0; color: #111c2f; font-size: 16px; font-weight: 850;
         line-height: 1.17; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
       }
+      .gts-vehicle-leaflet-popup .vehicle-popup-refresh-status {
+        display: flex; align-items: center; min-width: 0; padding: 8px 0 10px;
+        color: #64748b; font-size: 11px; font-weight: 750; line-height: 1.35;
+      }
+      .gts-vehicle-leaflet-popup .vehicle-popup-refresh-status.is-warning { color: #9a6700; }
       .gts-vehicle-leaflet-popup .vehicle-popup-metadata {
         display: flex; align-items: center; flex-wrap: wrap; gap: 6px 11px; min-width: 0;
         padding-top: 8px; border-top: 1px solid #e8edf3;
@@ -1500,9 +1535,10 @@
 
   function vehiclePopup(vehicle) {
     const line = vehicle.routeRef || '—';
-    const destination = resolveVehicleDestination(vehicle);
-    const nextStop = resolveNextStop(vehicle);
-    const speed = Number.isFinite(Number(vehicle.speed)) && vehicle.speed !== null
+    const detailsRefreshing = Boolean(vehicle._detailsRefreshing);
+    const destination = detailsRefreshing ? '' : resolveVehicleDestination(vehicle);
+    const nextStop = detailsRefreshing ? '' : resolveNextStop(vehicle);
+    const speed = !detailsRefreshing && Number.isFinite(Number(vehicle.speed)) && vehicle.speed !== null
       ? `${Math.max(0, Math.round(vehicle.speed))} km/h`
       : '';
     const model = cleanValue(vehicle.modelName);
@@ -1520,6 +1556,8 @@
           <button type="button" class="vehicle-popup-close-trigger" aria-label="Затвори балончето" title="Затвори">×</button>
         </div>
       </div>
+      ${detailsRefreshing ? `<div class="vehicle-popup-refresh-status" role="status">Актуализиране на позицията и текущия курс…</div>` : ''}
+      ${!detailsRefreshing && vehicle._detailsRefreshError ? `<div class="vehicle-popup-refresh-status is-warning" role="status">Показани са последните налични данни — актуализацията не бе успешна.</div>` : ''}
       ${hasDestination ? `<div class="vehicle-popup-destination-compact" title="Дестинация">
         <img src="./assets/icons/destinationarrow.svg" alt="" aria-hidden="true">
         <strong>${escapeHTML(destination)}</strong>
@@ -1710,16 +1748,16 @@
           className: 'gts-vehicle-leaflet-popup'
         });
         vehicle.marker.on('click', () => {
-          const currentVehicle = state.vehicles.get(String(id)) || vehicle;
           state.selectedVehicleId = String(id);
-          // The marker is already visible, so avoid changing the map view here.
-          // This prevents a zoom/pan animation from making nearby live markers jitter.
-          renderSelectedVehicleRoute(currentVehicle, true);
+          // Do not flash the previous trip's geometry while the click-triggered
+          // GTFS refresh is in flight. The fresh direction is drawn on completion.
+          clearSelectedVehicleRoute();
         });
         vehicle.marker.on('popupopen', () => {
           const currentVehicle = state.vehicles.get(String(id)) || vehicle;
           currentVehicle._popupHTML = vehiclePopup(currentVehicle);
           currentVehicle._lastPopupRefreshAt = Date.now();
+          refreshVehicleDetails(id);
         });
         vehicle.marker.on('popupclose', () => {
           if (String(state.selectedVehicleId) === String(id)) {
@@ -1818,6 +1856,9 @@
       clearSelectedVehicleRoute();
       return;
     }
+    // A selected vehicle's old route must not be redrawn while the click-triggered
+    // request is resolving its current trip/direction.
+    if (vehicle._detailsRefreshing) return;
     renderSelectedVehicleRoute(vehicle, false);
   }
 
@@ -2099,6 +2140,150 @@
     return index;
   }
 
+  function getTripDestinationStopId(tripUpdate) {
+    const stops = Array.isArray(tripUpdate?.stop_time_updates)
+      ? tripUpdate.stop_time_updates.filter((item) => item && item.stop_id && item.schedule_relationship !== 1)
+      : [];
+    return stops.length ? String(stops[stops.length - 1].stop_id) : '';
+  }
+
+  function updateOpenVehiclePopup(vehicle) {
+    if (!vehicle?.marker?.isPopupOpen?.()) return;
+    const content = vehiclePopup(vehicle);
+    vehicle.marker.setPopupContent(content);
+    vehicle._popupHTML = content;
+    vehicle._lastPopupRefreshAt = Date.now();
+  }
+
+  function findVehicleRecordForRefresh(vehicle, records) {
+    if (!vehicle || !Array.isArray(records)) return null;
+    const identifiers = [vehicle.cgmId, vehicle.id].map((value) => cleanValue(value)).filter(Boolean);
+    const exact = records.find((record) => {
+      const recordIds = [record?.cgm_id, record?.vehicle_id, record?.id].map((value) => cleanValue(value));
+      return identifiers.some((id) => recordIds.includes(id));
+    });
+    if (exact) return exact;
+
+    const inventory = cleanValue(vehicle.shortInventory || vehicle.inventory).split(/[+/]/)[0];
+    if (!inventory) return null;
+    const normalizedInventory = String(Number(inventory));
+    const matches = records.filter((record) => {
+      const candidates = Array.isArray(record?.inventory_candidates)
+        ? record.inventory_candidates
+        : [record?.inv_number, record?.inventory_number];
+      return candidates.some((value) => cleanValue(value) && String(Number(value)) === normalizedInventory);
+    });
+    if (!matches.length) return null;
+    if (matches.length === 1) return matches[0];
+
+    const sameRoute = matches.find((record) =>
+      cleanValue(record?.gtfs_route_id || record?.route_id) === cleanValue(vehicle.gtfsRouteId || vehicle.routeId)
+    );
+    return sameRoute || matches[0];
+  }
+
+  async function refreshVehicleDetails(vehicleId) {
+    const key = String(vehicleId);
+    if (state.vehicleDetailRequests.has(key)) return state.vehicleDetailRequests.get(key);
+    const initialVehicle = state.vehicles.get(key);
+    const sourceConfig = CONFIG.sources?.gtfs;
+    if (!initialVehicle || !sourceConfig?.vehiclePositionsUrl || !window.GTSOFIA_GTFS_RT?.decodeFeed) return;
+
+    const controller = new AbortController();
+    state.vehicleDetailRequests.set(key, controller);
+    initialVehicle._detailsRefreshing = true;
+    initialVehicle._detailsRefreshError = false;
+    updateOpenVehiclePopup(initialVehicle);
+
+    const timeoutMs = Math.max(5000, Number(CONFIG.requestTimeoutMs) || 12000);
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const [vehicleResult, tripResult] = await Promise.allSettled([
+        fetchRealtimeFeed(sourceConfig.vehiclePositionsUrl, controller.signal),
+        sourceConfig.tripUpdatesUrl
+          ? fetchRealtimeFeed(sourceConfig.tripUpdatesUrl, controller.signal)
+          : Promise.resolve({ timestamp: null, updates: [] })
+      ]);
+
+      if (state.vehicleDetailRequests.get(key) !== controller) return;
+      if (vehicleResult.status === 'rejected') throw vehicleResult.reason;
+
+      const currentVehicle = state.vehicles.get(key) || initialVehicle;
+      const latestRecord = findVehicleRecordForRefresh(currentVehicle, vehicleResult.value.vehicles);
+      if (!latestRecord) throw new Error('В текущия поток няма запис за избраното превозно средство.');
+
+      const nowSeconds = Date.now() / 1000;
+      const positionTimestamp = Number(latestRecord.timestamp) || Number(vehicleResult.value.timestamp) || 0;
+      if (!positionTimestamp || nowSeconds - positionTimestamp > STALE_AFTER_SECONDS) {
+        throw new Error('Източникът не е подал скорошна позиция за това превозно средство.');
+      }
+      if (Number(currentVehicle.timestamp) > 0 && positionTimestamp + 1 < Number(currentVehicle.timestamp)) {
+        throw new Error('Вече разполагаме с по-нова позиция от върнатата при повторната заявка.');
+      }
+
+      let tripUpdateIndex = state.tripUpdatesByTrip;
+      if (tripResult.status === 'fulfilled') {
+        const updateTimes = (tripResult.value.updates || []).map((item) => Number(item.timestamp)).filter(Number.isFinite);
+        const fetchedUpdateTimestamp = Number(tripResult.value.timestamp) ||
+          (updateTimes.length ? updateTimes.reduce((latest, value) => Math.max(latest, value), 0) : Date.now() / 1000);
+        if (nowSeconds - fetchedUpdateTimestamp <= STALE_AFTER_SECONDS) {
+          const fetchedIndex = buildTripUpdateIndex(tripResult.value.updates);
+          if (!state.tripUpdatesAt || fetchedUpdateTimestamp >= state.tripUpdatesAt) {
+            state.tripUpdatesByTrip = fetchedIndex;
+            state.tripUpdatesAt = fetchedUpdateTimestamp;
+          }
+          tripUpdateIndex = state.tripUpdatesAt === fetchedUpdateTimestamp
+            ? state.tripUpdatesByTrip
+            : tripUpdateIndex;
+        } else if (state.tripUpdatesAt && nowSeconds - state.tripUpdatesAt > STALE_AFTER_SECONDS) {
+          tripUpdateIndex = new Map();
+        }
+      } else if (state.tripUpdatesAt && nowSeconds - state.tripUpdatesAt > STALE_AFTER_SECONDS) {
+        tripUpdateIndex = new Map();
+      }
+
+      const tripId = cleanValue(latestRecord.trip_id);
+      const tripUpdate = tripId ? tripUpdateIndex.get(tripId) : null;
+      const refreshedRecord = {
+        ...latestRecord,
+        next_stop: window.GTSOFIA_GTFS_RT.getNextStopId(latestRecord, tripUpdate) || '',
+        destination_stop_id: getTripDestinationStopId(tripUpdate) || ''
+      };
+      const incoming = normaliseVehicle(prepareGTFSRecord(refreshedRecord));
+      if (!incoming) throw new Error('Неуспешна обработка на актуалния запис за превозното средство.');
+
+      const previous = state.vehicles.get(incoming.id);
+      if (previous && Number(incoming.timestamp) > 0 && Number(previous.timestamp) > 0 &&
+          Number(incoming.timestamp) + 1 < Number(previous.timestamp)) {
+        throw new Error('Междувременно е получена по-нова позиция за превозното средство.');
+      }
+      const merged = mergeVehicleSnapshot(previous, incoming, Date.now());
+      state.vehicles.set(merged.id, merged);
+      applyGTFSTramCompositions();
+
+      const displayedVehicle = state.vehicles.get(key) || merged;
+      displayedVehicle._detailsRefreshing = false;
+      displayedVehicle._detailsRefreshError = false;
+      displayedVehicle._detailsRefreshedAt = Date.now();
+      scheduleRender();
+      updateOpenVehiclePopup(displayedVehicle);
+    } catch (error) {
+      if (state.vehicleDetailRequests.get(key) === controller) {
+        const currentVehicle = state.vehicles.get(key) || initialVehicle;
+        currentVehicle._detailsRefreshing = false;
+        currentVehicle._detailsRefreshError = true;
+        console.warn('Не успяхме да обновим детайлите на избраното превозно средство:', error);
+        scheduleRender();
+        updateOpenVehiclePopup(currentVehicle);
+      }
+    } finally {
+      clearTimeout(timeoutId);
+      if (state.vehicleDetailRequests.get(key) === controller) {
+        state.vehicleDetailRequests.delete(key);
+      }
+    }
+  }
+
   async function pollRealtime(generation) {
     if (generation !== state.pollGeneration) return;
     const sourceConfig = CONFIG.sources?.gtfs;
@@ -2148,7 +2333,12 @@
       const vehicles = (vehicleFeed.vehicles || []).map((vehicle) => {
         const tripUpdate = state.tripUpdatesByTrip.get(String(vehicle.trip_id || ''));
         const nextStop = window.GTSOFIA_GTFS_RT.getNextStopId(vehicle, tripUpdate);
-        return { ...vehicle, next_stop: nextStop || '' };
+        const destinationStop = getTripDestinationStopId(tripUpdate);
+        return {
+          ...vehicle,
+          next_stop: nextStop || '',
+          destination_stop_id: destinationStop || ''
+        };
       });
 
       state.consecutivePollFailures = 0;
@@ -2200,7 +2390,7 @@
     }
 
     state.selectedVehicleId = String(id);
-    renderSelectedVehicleRoute(vehicle, true);
+    clearSelectedVehicleRoute();
 
     // Recenter only for an explicit sidebar selection. Keep the current zoom
     // and disable animation so nearby live markers remain visually stable.

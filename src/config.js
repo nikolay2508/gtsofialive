@@ -11,7 +11,7 @@ window.GTSOFIA_LIVEMAP_CONFIG = {
   routeCatalogUrl: 'https://raw.githubusercontent.com/Dimitar5555/sofiatraffic-schedules/master/data/routes.json',
   minActiveSpeed: 3,
   refreshStaleAfterMs: 120_000,
-  pollIntervalMs: 10_000,
+  pollIntervalMs: 6_000,
   requestTimeoutMs: 12_000,
   reconnectDelayMs: 2_500,
   maxReconnectDelayMs: 60_000,
