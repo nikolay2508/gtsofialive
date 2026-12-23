@@ -384,16 +384,19 @@
       (/^D\d+$/i.test(directDirectionText) ? '' : directDirectionText));
     const rawDirectionId = firstClean(raw.direction_id, raw.directionId, raw.direction_key, raw.directionKey, raw.route_direction_id, raw.routeDirectionId,
       /^D\d+$/i.test(directDirectionText) ? directDirectionText : '');
-    let modelName = null;
-    const modelApi = window.GTSOFIA_VEHICLE_MODELS;
-    if (modelApi && shortInventory && ['bus', 'tram', 'trolley'].includes(type)) {
-      try {
-        modelName = modelApi.get_vehicle_model_name({ type, inv_number: shortInventory, cgm_id: firstClean(raw.cgm_id, raw.vehicle_id, raw.vehicleId, raw.id, rawId) }) || null;
-        if (modelName === 'Неизвестен модел') modelName = null;
-      } catch (error) {
-        console.warn('Не успяхме да определим модела на превозното средство:', error);
-      }
-    }
+let modelName = null;
+const modelApi = window.GTSOFIA_VEHICLE_MODELS;
+if (modelApi && ['bus', 'tram', 'trolley'].includes(type)) {
+  try {
+    modelName = modelApi.get_vehicle_model_name({
+      type,
+      inv_number: shortInventory,
+      cgm_id: firstClean(raw.cgm_id, raw.vehicle_id, raw.vehicleId, raw.id, rawId)
+    }) || 'Неизвестен модел';
+  } catch (error) {
+    console.warn('Не успяхме да определим модела на превозното средство:', error);
+  }
+}
 
     return {
       id: String(rawId),
@@ -591,7 +594,7 @@
       merged.type = previous.type;
     }
     const identityChanged = Boolean(incoming.inventory && previous.inventory && incoming.inventory !== previous.inventory);
-    if ((incoming.modelName === 'Неизвестен модел' || incoming.modelName === null) && !identityChanged) merged.modelName = previous.modelName;
+    if (incoming.modelName === null && !identityChanged) merged.modelName = previous.modelName;
     if (!incoming.hasSourceTimestamp && previous.hasSourceTimestamp) {
       merged.timestamp = previous.timestamp;
       merged.hasSourceTimestamp = true;
@@ -1422,7 +1425,8 @@
     const speed = Number.isFinite(Number(vehicle.speed)) && vehicle.speed !== null
       ? `${Math.max(0, Math.round(vehicle.speed))} km/h`
       : '';
-    const model = cleanValue(vehicle.modelName);
+    const model = cleanValue(vehicle.modelName) ||
+  (['bus', 'tram', 'trolley'].includes(vehicle.type) ? 'Неизвестен модел' : '');
     const inventory = displayInventoryNumber(vehicle.inventory || vehicle.shortInventory);
     const hasDestination = destination && destination !== 'Няма данни за дестинацията';
     const hasNextStop = nextStop && nextStop !== 'Няма данни за следваща спирка';
