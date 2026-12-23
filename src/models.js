@@ -98,11 +98,9 @@ const models = {
         },
         {
             id: 'man_siemens',
-            name: "MAN/Siemens",
+            name: 'MAN/Siemens',
             gauge: 1009,
-            inv_number_ranges: [
-                [92]
-            ]
+            inv_number_ranges: [92]
         }
 
     ],
