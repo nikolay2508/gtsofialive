@@ -1279,3 +1279,30 @@ body.dark-theme .vehicles-section { border-color: rgba(55, 65, 81, .95); backgro
     padding: 0 12px 8px;
   }
 }
+
+
+/* A route override controls the map marker's badge and transport pictogram. */
+.vehicle-pin .vehicle-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: max-content;
+  min-width: 34px;
+  max-width: 76px;
+  box-sizing: border-box;
+  color: var(--line-text-color, #fff);
+  white-space: nowrap;
+}
+.vehicle-mode-icon {
+  display: block;
+  flex: 0 0 13px;
+  width: 13px;
+  height: 13px;
+  object-fit: contain;
+}
+.vehicle-label-text { display: inline-block; line-height: 1; }
+.vehicle-pin::after {
+  left: 50%;
+  transform: translateX(-50%) rotate(45deg);
+}

@@ -27,7 +27,7 @@
     routesByCgmId: new Map(),
     routesByRef: new Map(),
     lineFilterItems: [],
-    overridesByCgmId: new Map(),
+    overridesByRouteId: new Map(),
     overridesByRouteRef: new Map(),
     stops: [],
     stopsByKey: new Map(),
@@ -71,8 +71,78 @@
     return '';
   };
   const hasOwnAny = (object, keys) => keys.some((key) => Object.prototype.hasOwnProperty.call(object || {}, key));
-  const lineOverrides = () => state.data?.lineOverrides || [];
-  const getOverride = (routeId) => state.overridesByCgmId.get(String(routeId ?? '')) || null;
+  const getOverride = (routeId) => state.overridesByRouteId.get(String(routeId ?? '')) || null;
+
+  function legacyRouteOverrideMaps(items) {
+    const byId = new Map();
+    const byRef = new Map();
+    if (!Array.isArray(items)) return { byId, byRef };
+
+    const utils = window.GTSOFIA_ROUTE_TYPE_UTILS;
+    items.forEach((item, index) => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return;
+      const routeId = firstClean(item.route_id, item.gtfs_route_id, item.cgm_id);
+      const ref = firstClean(item.route_ref, item.routeRef);
+      const candidate = {};
+      ['number', 'type', 'subtype', 'icon', 'color'].forEach((field) => {
+        if (Object.prototype.hasOwnProperty.call(item, field)) candidate[field] = item[field];
+      });
+      if (Object.prototype.hasOwnProperty.call(item, 'textColor')) candidate.textColor = item.textColor;
+      else if (Object.prototype.hasOwnProperty.call(item, 'text_color')) candidate.textColor = item.text_color;
+      const key = routeId || `legacy-${index}`;
+      const normalized = utils?.normalizeRouteOverrides?.({ [key]: candidate })?.[key];
+      if (!normalized) return;
+      if (routeId) byId.set(routeId, normalized);
+      else if (ref) byRef.set(normaliseRef(ref), normalized);
+    });
+
+    return { byId, byRef };
+  }
+
+  async function loadRouteOverrides(data) {
+    const fallback = legacyRouteOverrideMaps(data?.lineOverrides);
+    const url = cleanValue(CONFIG.routeOverridesUrl);
+
+    if (!url) {
+      state.overridesByRouteId = fallback.byId;
+      state.overridesByRouteRef = fallback.byRef;
+      console.warn('Не е зададен адрес за route overrides; използваме локалните резервни настройки.');
+      return;
+    }
+
+    try {
+      const response = await fetch(url, { cache: 'no-store' });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const payload = await response.json();
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+        throw new Error('Файлът с route overrides трябва да съдържа JSON обект.');
+      }
+
+      const normalized = window.GTSOFIA_ROUTE_TYPE_UTILS?.normalizeRouteOverrides?.(payload);
+      if (!normalized) throw new Error('Липсва нормализатор за route overrides.');
+      state.overridesByRouteId = new Map(Object.entries(normalized));
+      // The main project's file is keyed by GTFS route_id. The route_ref map is
+      // retained only for old locally embedded Live data as a fallback.
+      state.overridesByRouteRef = new Map();
+      console.info(`Заредени са ${state.overridesByRouteId.size} route override настройки от основния GtSofia проект.`);
+    } catch (error) {
+      state.overridesByRouteId = fallback.byId;
+      state.overridesByRouteRef = fallback.byRef;
+      console.warn('Не успяхме да заредим route overrides от основния GtSofia проект; използваме локалните резервни настройки.', error);
+    }
+  }
+
+  function routeTextColor(route, ref, explicitRouteId = '') {
+    const routeId = String(route?.route_id ?? explicitRouteId ?? '');
+    const override = getOverride(routeId) || state.overridesByRouteRef?.get(normaliseRef(ref));
+    const sourceTextColor = override?.textColor ?? route?.route_text_color;
+    return window.GTSOFIA_ROUTE_TYPE_UTILS?.normalizeColor?.(sourceTextColor) || '#FFFFFF';
+  }
+
+  function vehicleTextColor(vehicle) {
+    const route = routeForVehicleColor(vehicle);
+    return routeTextColor(route, vehicle?.routeRef, vehicle?.gtfsRouteId || vehicle?.routeId || '');
+  }
 
   function normaliseRef(value) {
     const ref = String(value ?? '').trim().replace(/\s+/g, '').toUpperCase();
@@ -101,7 +171,7 @@
   function routeRef(route) {
     if (!route) return '';
     const override = getOverride(route.route_id) || state.overridesByRouteRef?.get(normaliseRef(route.route_short_name));
-    const ref = String(override?.route_ref || route.route_short_name || '').trim();
+    const ref = String(override?.number ?? override?.route_ref ?? route.route_short_name ?? '').trim();
     const normalizedRef = window.GTSOFIA_ROUTE_TYPE_UTILS?.normalizeRouteRef(ref);
     if (normalizedRef) return normalizedRef;
 
@@ -112,8 +182,8 @@
     return ref;
   }
 
-  function routeColor(route, ref, type) {
-    const routeId = String(route?.route_id ?? '');
+  function routeColor(route, ref, type, explicitRouteId = '') {
+    const routeId = String(route?.route_id ?? explicitRouteId ?? '');
     const override = getOverride(routeId) || state.overridesByRouteRef?.get(normaliseRef(ref));
     const metroColor = METRO_LINE_COLORS[normaliseRef(ref)];
     const normalizedType = normaliseTransportType(type);
@@ -138,9 +208,8 @@
   }
 
   function routeForVehicleColor(vehicle) {
-    const direct = vehicle?.gtfsRouteId
-      ? state.routesById.get(String(vehicle.gtfsRouteId))
-      : null;
+    const directRouteId = firstClean(vehicle?.gtfsRouteId, vehicle?.routeId);
+    const direct = directRouteId ? state.routesById.get(directRouteId) : null;
     if (direct) return direct;
     const options = vehicle?.normalizedRef
       ? (state.routesByRef.get(normaliseRef(vehicle.normalizedRef)) || [])
@@ -149,7 +218,12 @@
   }
 
   function vehicleRouteColor(vehicle) {
-    return routeColor(routeForVehicleColor(vehicle), vehicle?.routeRef, vehicle?.type || 'other');
+    return routeColor(
+      routeForVehicleColor(vehicle),
+      vehicle?.routeRef,
+      vehicle?.type || 'other',
+      vehicle?.gtfsRouteId || vehicle?.routeId || ''
+    );
   }
 
   function catalogRouteForVehicle(raw) {
@@ -179,33 +253,40 @@
     if (!raw || typeof raw !== 'object') return raw;
     const vehicle = { ...raw };
     const catalogRoute = catalogRouteForVehicle(vehicle);
+    const routeId = firstClean(vehicle.cgm_route_id, vehicle.cgmRouteId,
+      vehicle.route_id, vehicle.routeId, vehicle.gtfs_route_id, vehicle.gtfsRouteId);
+    const routeOverride = getOverride(routeId);
+    const overrideType = normaliseTransportType(routeOverride?.type);
+    const overrideNumber = cleanValue(routeOverride?.number);
 
-    // The reference GTFS handler first resolves route_ref and type from cgm_route_id.
+    // Route overrides are keyed by the GTFS route_id in the main project and
+    // take precedence over values inferred from a partial realtime snapshot.
     const rawRef = firstClean(vehicle.route_ref, vehicle.routeRef, vehicle.route_short_name,
       vehicle.routeShortName, vehicle.line, vehicle.line_number, vehicle.lineNumber,
       vehicle.route?.route_short_name);
-    if (!rawRef && catalogRoute?.route_ref) vehicle.route_ref = catalogRoute.route_ref;
+    if (overrideNumber) vehicle.route_ref = overrideNumber;
+    else if (!rawRef && catalogRoute?.route_ref) vehicle.route_ref = catalogRoute.route_ref;
 
     const rawType = firstClean(vehicle.type, vehicle.vehicle_type, vehicle.vehicleType,
       vehicle.transport_type, vehicle.transportType, vehicle.category,
       vehicle.route_type, vehicle.routeType, vehicle.route?.route_type, vehicle.route?.type);
-    if (!rawType && catalogRoute?.type) vehicle.type = catalogRoute.type;
+    if (overrideType) vehicle.type = overrideType;
+    else if (!rawType && catalogRoute?.type) vehicle.type = catalogRoute.type;
 
-    const ref = firstClean(vehicle.route_ref, vehicle.routeRef, vehicle.route_short_name,
+    const ref = firstClean(overrideNumber, vehicle.route_ref, vehicle.routeRef, vehicle.route_short_name,
       vehicle.routeShortName, vehicle.line, vehicle.line_number, vehicle.lineNumber);
-    const type = normaliseTransportType(firstClean(vehicle.type, vehicle.vehicle_type,
+    const type = overrideType || normaliseTransportType(firstClean(vehicle.type, vehicle.vehicle_type,
       vehicle.vehicleType, vehicle.transport_type, vehicle.transportType, vehicle.category,
       vehicle.route_type, vehicle.routeType, vehicle.route?.route_type, vehicle.route?.type,
       catalogRoute?.type));
-    // Temporary timetable labels ending in TM/TБ are bus lines in the reference feed.
-    if (type !== 'bus' && ref && /(TM|ТМ|TB|ТБ)$/i.test(ref)) vehicle.type = 'bus';
+    // Temporary timetable labels ending in TM/TБ are buses unless the main
+    // project's route override explicitly selects a different vehicle type.
+    if (!overrideType && type !== 'bus' && ref && /(TM|ТМ|TB|ТБ)$/i.test(ref)) vehicle.type = 'bus';
 
     const inventory = firstClean(vehicle.inv_number, vehicle.inventory_number,
       vehicle.inventoryNumber, vehicle.full_inv_number, vehicle.fullInventoryNumber);
     const inventoryNumber = Number.parseInt(inventory.split(/[+/]/)[0], 10);
-    const routeOverride = getOverride(firstClean(vehicle.cgm_route_id, vehicle.cgmRouteId,
-      vehicle.route_id, vehicle.routeId)) || state.overridesByRouteRef?.get(normaliseRef(ref));
-    const hasExplicitTypeOverride = ['bus', 'tram', 'trolley', 'trolleybus', 'metro']
+    const hasExplicitTypeOverride = ['bus', 'tram', 'trolley', 'trolleybus', 'metro', 'other']
       .includes(cleanValue(routeOverride?.type).toLowerCase());
     const normalizedRouteType = window.GTSOFIA_ROUTE_TYPE_UTILS?.determineRouteType(ref, '11');
     if (type === 'trolley' && !hasExplicitTypeOverride && (normalizedRouteType === 'bus' ||
@@ -222,12 +303,14 @@
     if (direct) return direct;
 
     const catalogRoute = catalogRouteForVehicle(raw);
-    const ref = firstClean(raw?.route_ref, raw?.routeRef, raw?.route_short_name,
+    const routeId = firstClean(raw?.cgm_route_id, raw?.cgmRouteId, directId);
+    const override = getOverride(routeId);
+    const ref = firstClean(override?.number, raw?.route_ref, raw?.routeRef, raw?.route_short_name,
       raw?.routeShortName, raw?.line, raw?.line_number, raw?.lineNumber,
       raw?.route?.route_short_name, catalogRoute?.route_ref);
     if (!ref) return null;
     const options = state.routesByRef.get(normaliseRef(ref)) || [];
-    const type = firstClean(raw?.type, catalogRoute?.type);
+    const type = firstClean(override?.type, raw?.type, catalogRoute?.type);
     if (type) {
       const typed = options.find((route) => routeType(route) === normaliseTransportType(type));
       if (typed) return typed;
@@ -267,7 +350,7 @@
     let type = 'other';
 
     const overrideType = cleanValue(override?.type).toLowerCase();
-    if (['bus', 'tram', 'trolley', 'trolleybus', 'metro'].includes(overrideType)) {
+    if (['bus', 'tram', 'trolley', 'trolleybus', 'metro', 'other'].includes(overrideType)) {
       type = overrideType === 'trolleybus' ? 'trolley' : overrideType;
     } else if (['bus', 'tram', 'trolley', 'trolleybus', 'metro'].includes(candidate)) {
       type = candidate === 'trolleybus' ? 'trolley' : candidate;
@@ -349,7 +432,7 @@
     const idBasedInventory = /^\d{3,6}$/.test(rawId) ? rawId : null;
     const override = getOverride(routeId);
     const explicitRef = firstClean(raw.route_ref, raw.routeRef, raw.route_short_name, raw.routeShortName, raw.line, raw.line_number, raw.lineNumber, raw.route?.route_short_name);
-    let ref = explicitRef || cleanValue(catalogRoute?.route_ref) || cleanValue(routeRef(route)) || cleanValue(override?.route_ref);
+    let ref = cleanValue(override?.number) || explicitRef || cleanValue(catalogRoute?.route_ref) || cleanValue(routeRef(route)) || cleanValue(override?.route_ref);
     if (!ref && routeId) {
       const fallbackRoute = state.routesById.get(routeId);
       if (fallbackRoute) ref = cleanValue(routeRef(fallbackRoute));
@@ -372,7 +455,9 @@
     const parsedTimestamp = timestampSeconds(timestampRaw);
     const timestamp = parsedTimestamp;
     const normalizedRef = normaliseRef(ref);
-    const color = normalizedRef ? routeColor(route, normalizedRef, type) : (TYPE_COLORS[type] || TYPE_COLORS.other);
+    const color = normalizedRef
+      ? routeColor(route, normalizedRef, type, routeId)
+      : (TYPE_COLORS[type] || TYPE_COLORS.other);
     const inventoryRaw = firstClean(raw.full_inv_number, raw.fullInventoryNumber, raw.inv_number, raw.inventory_number, raw.inventoryNumber, idBasedInventory);
     const inventory = inventoryRaw === null || inventoryRaw === undefined || cleanValue(inventoryRaw) === '' ? null : String(inventoryRaw);
     const shortInventoryRaw = firstClean(raw.inv_number, raw.inventory_number, raw.inventoryNumber, raw.full_inv_number, raw.fullInventoryNumber, idBasedInventory);
@@ -795,17 +880,24 @@ if (modelApi && ['bus', 'tram', 'trolley'].includes(type)) {
     return 'Няма данни за дестинацията';
   }
 
-  function transportIconPath(type, ref) {
-    if (type === 'bus' && String(ref || '').toUpperCase().startsWith('N')) return 'assets/icons/night-bus.svg';
+  function transportIconPath(type, ref, routeId = '') {
+    const override = getOverride(routeId) || state.overridesByRouteRef?.get(normaliseRef(ref));
+    const configuredIcon = cleanValue(override?.icon);
+    if (configuredIcon && window.GTSOFIA_ROUTE_TYPE_UTILS?.isAllowedRouteIcon?.(configuredIcon)) {
+      return configuredIcon;
+    }
+    if (type === 'bus' && (override?.subtype === 'night' || String(ref || '').toUpperCase().startsWith('N'))) {
+      return 'assets/icons/night-bus.svg';
+    }
     const icons = { bus: 'bus.svg', tram: 'tram.svg', trolley: 'trolley.svg', metro: 'metro.svg', other: 'bus.svg' };
     return `assets/icons/${icons[type] || icons.other}`;
   }
 
-  function lineIdentityMarkup(ref, type, color, compact = false) {
+  function lineIdentityMarkup(ref, type, color, compact = false, routeId = '') {
     const line = ref || '—';
     const metroClass = type === 'metro' ? ' metro' : '';
-    const textColor = type === 'metro' && normaliseRef(ref) === 'M4' ? '#111827' : '#ffffff';
-    return `<span class="line-identity${compact ? ' compact' : ''}"><span class="line-identity-icon"><img src="${transportIconPath(type, ref)}" alt="" aria-hidden="true"></span><span class="line-identity-pill${metroClass}" style="--line-color:${escapeHTML(color || TYPE_COLORS[type] || TYPE_COLORS.other)};--line-text-color:${textColor}">${escapeHTML(line)}</span></span>`;
+    const textColor = routeTextColor(state.routesById.get(String(routeId || '')), ref, routeId);
+    return `<span class="line-identity${compact ? ' compact' : ''}"><span class="line-identity-icon"><img src="${transportIconPath(type, ref, routeId)}" alt="" aria-hidden="true"></span><span class="line-identity-pill${metroClass}" style="--line-color:${escapeHTML(color || TYPE_COLORS[type] || TYPE_COLORS.other)};--line-text-color:${textColor}">${escapeHTML(line)}</span></span>`;
   }
 
   function calcDelay(vehicle) {
@@ -915,7 +1007,7 @@ if (modelApi && ['bus', 'tram', 'trolley'].includes(type)) {
         display: flex; align-items: center; justify-content: flex-start; gap: 6px;
         width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box;
         padding: 9px 10px; border-radius: 8px; background: var(--vehicle-type-color, #475569);
-        color: #fff; font-size: 13px; font-weight: 800; line-height: 1.25;
+        color: var(--vehicle-type-text-color, #fff); font-size: 13px; font-weight: 800; line-height: 1.25;
         overflow-wrap: anywhere; font-variant-numeric: tabular-nums;
       }
       .gts-vehicle-leaflet-popup .vehicle-popup-identity-icon {
@@ -1034,6 +1126,7 @@ if (modelApi && ['bus', 'tram', 'trolley'].includes(type)) {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = await response.json();
       state.data = data;
+      await loadRouteOverrides(data);
       const allRoutes = data.routes || [];
       // Keep EVERY route for live vehicle recognition. Only restrict the user-facing
       // line picker to the routes that have usable shapes in this compact map dataset.
@@ -1045,8 +1138,6 @@ if (modelApi && ['bus', 'tram', 'trolley'].includes(type)) {
       });
       state.routesById = new Map(state.routes.map((route) => [String(route.route_id), route]));
       state.routesByLooseId = new Map(state.routes.map((route) => [String(route.route_id ?? '').replace(/[^a-z0-9]/gi, '').toUpperCase(), route]));
-      state.overridesByCgmId = new Map((data.lineOverrides || []).filter((item) => item.cgm_id).map((item) => [String(item.cgm_id), item]));
-      state.overridesByRouteRef = new Map((data.lineOverrides || []).filter((item) => !item.cgm_id && item.route_ref).map((item) => [normaliseRef(item.route_ref), item]));
       state.routesByRef = new Map();
       state.routes.forEach((route) => {
         const ref = normaliseRef(routeRef(route));
@@ -1302,16 +1393,21 @@ if (modelApi && ['bus', 'tram', 'trolley'].includes(type)) {
 
   function vehicleIcon(vehicle) {
     const color = getVehicleColor(vehicle);
+    const textColor = vehicleTextColor(vehicle);
     const label = vehicle.routeRef || '—';
+    const routeId = vehicle.gtfsRouteId || vehicle.routeId || '';
+    const iconPath = transportIconPath(vehicle.type, label, routeId);
     const age = Date.now() / 1000 - (vehicle.timestamp || 0);
     const inactiveClass = age > 60 ? ' inactive' : '';
     const bearing = Number.isFinite(vehicle.bearing) ? vehicle.bearing : 0;
     const isMobile = (window.innerWidth || 1024) <= 760;
+    const markerWidth = Math.min(isMobile ? 68 : 76, Math.max(isMobile ? 38 : 42, 33 + label.length * (isMobile ? 6.5 : 7)));
+    const markerHeight = isMobile ? 33 : 43;
     return L.divIcon({
       className: 'vehicle-marker-wrap',
-      html: `<span class="vehicle-pin${inactiveClass}" style="--line-color:${escapeHTML(color)};--bearing:${bearing}deg"><span class="vehicle-label">${escapeHTML(label)}</span></span>`,
-      iconSize: isMobile ? [30, 33] : [40, 43],
-      iconAnchor: isMobile ? [14, 17] : [19, 22],
+      html: `<span class="vehicle-pin${inactiveClass}" style="--line-color:${escapeHTML(color)};--line-text-color:${escapeHTML(textColor)};--bearing:${bearing}deg;width:${markerWidth}px"><span class="vehicle-label"><img class="vehicle-mode-icon" src="${escapeHTML(iconPath)}" alt="" aria-hidden="true"><span class="vehicle-label-text">${escapeHTML(label)}</span></span></span>`,
+      iconSize: [markerWidth, markerHeight],
+      iconAnchor: [markerWidth / 2, isMobile ? 17 : 22],
       popupAnchor: [0, isMobile ? -16 : -20]
     });
   }
@@ -1430,13 +1526,14 @@ if (modelApi && ['bus', 'tram', 'trolley'].includes(type)) {
     const inventory = displayInventoryNumber(vehicle.inventory || vehicle.shortInventory);
     const hasDestination = destination && destination !== 'Няма данни за дестинацията';
     const hasNextStop = nextStop && nextStop !== 'Няма данни за следваща спирка';
-    const isNightBus = vehicle.type === 'bus' && /^N/i.test(line);
-    const vehicleTypeColor = isNightBus ? getVehicleColor(vehicle) : (TYPE_COLORS[vehicle.type] || TYPE_COLORS.other);
+    const vehicleTypeColor = getVehicleColor(vehicle);
+    const vehicleTypeTextColor = vehicleTextColor(vehicle);
+    const vehicleRouteId = vehicle.gtfsRouteId || vehicle.routeId || '';
     return `<div class="vehicle-popup-card" style="--line-color:${escapeHTML(getVehicleColor(vehicle))}">
       <div class="vehicle-popup-card-head">
-        <div class="vehicle-popup-identity" style="--vehicle-type-color:${escapeHTML(vehicleTypeColor)}">
+        <div class="vehicle-popup-identity" style="--vehicle-type-color:${escapeHTML(vehicleTypeColor)};--vehicle-type-text-color:${escapeHTML(vehicleTypeTextColor)}">
           <span>${escapeHTML(inventory)}</span><span>на</span>
-          <img class="vehicle-popup-identity-icon" src="${escapeHTML(transportIconPath(vehicle.type, line))}" alt="" aria-hidden="true">
+          <img class="vehicle-popup-identity-icon" src="${escapeHTML(transportIconPath(vehicle.type, line, vehicleRouteId))}" alt="" aria-hidden="true">
           <span class="vehicle-popup-identity-line">${escapeHTML(line)}</span>
           <button type="button" class="vehicle-popup-close-trigger" aria-label="Затвори балончето" title="Затвори">×</button>
         </div>
@@ -1679,7 +1776,7 @@ if (modelApi && ['bus', 'tram', 'trolley'].includes(type)) {
 
   function vehicleIconSignature(vehicle) {
     const ageMinutes = Math.floor(Date.now() / 1000 - (vehicle.timestamp || 0)) / 60;
-    return [vehicle.routeRef, vehicle.type, getVehicleColor(vehicle), vehicle.bearing, (window.innerWidth || 1024) <= 760 ? 'mobile' : 'desktop', ageMinutes >= 1 ? 'inactive' : 'fresh'].join('|');
+    return [vehicle.routeRef, vehicle.type, getVehicleColor(vehicle), vehicleTextColor(vehicle), transportIconPath(vehicle.type, vehicle.routeRef, vehicle.gtfsRouteId || vehicle.routeId || ''), vehicle.bearing, (window.innerWidth || 1024) <= 760 ? 'mobile' : 'desktop', ageMinutes >= 1 ? 'inactive' : 'fresh'].join('|');
   }
 
   function clearSelectedVehicleRoute() {

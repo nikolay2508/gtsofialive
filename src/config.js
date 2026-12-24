@@ -9,6 +9,8 @@ window.GTSOFIA_LIVEMAP_CONFIG = {
   },
   // The reference route metadata is refreshed online, with data/route-catalog.json as fallback.
   routeCatalogUrl: 'https://raw.githubusercontent.com/Dimitar5555/sofiatraffic-schedules/master/data/routes.json',
+  // Read line visual overrides from the main GTSofia project (single source of truth).
+  routeOverridesUrl: 'https://raw.githubusercontent.com/nikolay2508/gtsofia/main/config/route-overrides.json',
   minActiveSpeed: 3,
   refreshStaleAfterMs: 120_000,
   reconnectDelayMs: 2_500,

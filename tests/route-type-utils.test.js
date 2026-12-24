@@ -42,3 +42,21 @@ assert.equal(determineRouteColor('N1', 'bus', '000000'), '#000000', 'night buses
 assert.equal(determineRouteColor('60', 'bus', '27AAE1', '123456'), '#123456', 'explicit route color overrides remain supported');
 
 console.log('route-type-utils: all tests passed');
+
+const { normalizeRouteOverrides, isAllowedRouteIcon, normalizeColor } = require('../src/route-type-utils');
+const normalizedOverrides = normalizeRouteOverrides({
+  A259: { color: '006838', icon: 'assets/icons/torist-bus.svg', textColor: 'FFFFFF', number: 'X43' },
+  A260: { color: 'not-a-color', icon: '../unsafe.svg', type: 'TROLLEYBUS', subtype: 'night' },
+  invalid: null
+});
+assert.deepEqual(normalizedOverrides.A259, {
+  color: '#006838', icon: 'assets/icons/torist-bus.svg', textColor: '#FFFFFF', number: 'X43'
+});
+assert.deepEqual(normalizedOverrides.A260, { type: 'trolley', subtype: 'night' });
+assert.equal(normalizedOverrides.invalid, undefined);
+assert.equal(determineRouteColor('X43', 'bus', '006838', normalizedOverrides.A259.color), '#006838');
+assert.equal(isAllowedRouteIcon('assets/icons/tram.svg'), true);
+assert.equal(isAllowedRouteIcon('../tram.svg'), false);
+assert.equal(normalizeColor('27aaE1'), '#27AAE1');
+
+console.log('route override normalization: all tests passed');

@@ -73,6 +73,66 @@
         return /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(color) ? color.toUpperCase() : '';
     }
 
+
+    const ALLOWED_ROUTE_ICONS = new Set([
+        'assets/icons/bus.svg',
+        'assets/icons/night-bus.svg',
+        'assets/icons/torist-bus.svg',
+        'assets/icons/trolley.svg',
+        'assets/icons/tram.svg',
+        'assets/icons/metro.svg'
+    ]);
+    const ALLOWED_ROUTE_TYPES = new Set(['bus', 'tram', 'trolley', 'metro', 'other']);
+    const ALLOWED_ROUTE_SUBTYPES = new Set(['', 'night', 'school', 'temporary']);
+
+    function normalizeRouteOverrides(value) {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) {
+            return Object.freeze({});
+        }
+
+        const normalized = {};
+        for (const [rawRouteId, rawOverride] of Object.entries(value)) {
+            const routeId = String(rawRouteId ?? '').trim();
+            if (!routeId || !rawOverride || typeof rawOverride !== 'object' || Array.isArray(rawOverride)) {
+                continue;
+            }
+
+            const override = {};
+            if (Object.hasOwn(rawOverride, 'number')) {
+                override.number = String(rawOverride.number ?? '').trim();
+            }
+            if (Object.hasOwn(rawOverride, 'type')) {
+                const candidate = String(rawOverride.type ?? '').trim().toLowerCase();
+                const type = candidate === 'trolleybus' ? 'trolley' : candidate;
+                if (ALLOWED_ROUTE_TYPES.has(type)) override.type = type;
+            }
+            if (Object.hasOwn(rawOverride, 'subtype')) {
+                const subtype = String(rawOverride.subtype ?? '').trim().toLowerCase();
+                if (ALLOWED_ROUTE_SUBTYPES.has(subtype)) override.subtype = subtype;
+            }
+            if (Object.hasOwn(rawOverride, 'color')) {
+                const color = normalizeColor(rawOverride.color);
+                if (color) override.color = color;
+            }
+            if (Object.hasOwn(rawOverride, 'textColor')) {
+                const textColor = normalizeColor(rawOverride.textColor);
+                if (textColor) override.textColor = textColor;
+            }
+            if (Object.hasOwn(rawOverride, 'icon')) {
+                const icon = String(rawOverride.icon ?? '').trim();
+                if (ALLOWED_ROUTE_ICONS.has(icon)) override.icon = icon;
+            }
+
+            if (Object.keys(override).length) normalized[routeId] = Object.freeze(override);
+        }
+
+        return Object.freeze(normalized);
+    }
+
+    function isAllowedRouteIcon(value) {
+        return ALLOWED_ROUTE_ICONS.has(String(value ?? '').trim());
+    }
+
     function determineRouteColor(routeRef, routeType, sourceColor, overrideColor, metroColor) {
         const type = String(routeType ?? 'other').trim().toLowerCase();
         const palette = Object.freeze({
@@ -104,6 +164,9 @@
     return Object.freeze({
         normalizeRouteRef,
         determineRouteType,
-        determineRouteColor
+        determineRouteColor,
+        normalizeRouteOverrides,
+        isAllowedRouteIcon,
+        normalizeColor
     });
 });
