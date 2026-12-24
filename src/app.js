@@ -1393,20 +1393,16 @@ if (modelApi && ['bus', 'tram', 'trolley'].includes(type)) {
 
   function vehicleIcon(vehicle) {
     const color = getVehicleColor(vehicle);
-    const textColor = vehicleTextColor(vehicle);
     const label = vehicle.routeRef || '—';
-    const routeId = vehicle.gtfsRouteId || vehicle.routeId || '';
     const age = Date.now() / 1000 - (vehicle.timestamp || 0);
     const inactiveClass = age > 60 ? ' inactive' : '';
     const bearing = Number.isFinite(vehicle.bearing) ? vehicle.bearing : 0;
     const isMobile = (window.innerWidth || 1024) <= 760;
-    const markerWidth = Math.min(isMobile ? 68 : 76, Math.max(isMobile ? 38 : 42, 33 + label.length * (isMobile ? 6.5 : 7)));
-    const markerHeight = isMobile ? 33 : 43;
     return L.divIcon({
       className: 'vehicle-marker-wrap',
-      html: `<span class="vehicle-pin${inactiveClass}" style="--line-color:${escapeHTML(color)};--line-text-color:${escapeHTML(textColor)};--bearing:${bearing}deg;width:${markerWidth}px"><span class="vehicle-label"><span class="vehicle-label-text">${escapeHTML(label)}</span></span></span>`,
-      iconSize: [markerWidth, markerHeight],
-      iconAnchor: [markerWidth / 2, isMobile ? 17 : 22],
+      html: `<span class="vehicle-pin${inactiveClass}" style="--line-color:${escapeHTML(color)};--bearing:${bearing}deg"><span class="vehicle-label">${escapeHTML(label)}</span></span>`,
+      iconSize: isMobile ? [30, 33] : [40, 43],
+      iconAnchor: isMobile ? [14, 17] : [19, 22],
       popupAnchor: [0, isMobile ? -16 : -20]
     });
   }

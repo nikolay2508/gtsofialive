@@ -1280,22 +1280,3 @@ body.dark-theme .vehicles-section { border-color: rgba(55, 65, 81, .95); backgro
   }
 }
 
-
-/* A route override controls the map marker's badge and transport pictogram. */
-.vehicle-pin .vehicle-label {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  width: max-content;
-  min-width: 34px;
-  max-width: 76px;
-  box-sizing: border-box;
-  color: var(--line-text-color, #fff);
-  white-space: nowrap;
-}
-.vehicle-label-text { display: inline-block; line-height: 1; }
-.vehicle-pin::after {
-  left: 50%;
-  transform: translateX(-50%) rotate(45deg);
-}
