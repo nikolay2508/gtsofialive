@@ -1294,13 +1294,6 @@ body.dark-theme .vehicles-section { border-color: rgba(55, 65, 81, .95); backgro
   color: var(--line-text-color, #fff);
   white-space: nowrap;
 }
-.vehicle-mode-icon {
-  display: block;
-  flex: 0 0 13px;
-  width: 13px;
-  height: 13px;
-  object-fit: contain;
-}
 .vehicle-label-text { display: inline-block; line-height: 1; }
 .vehicle-pin::after {
   left: 50%;

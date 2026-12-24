@@ -1396,7 +1396,6 @@ if (modelApi && ['bus', 'tram', 'trolley'].includes(type)) {
     const textColor = vehicleTextColor(vehicle);
     const label = vehicle.routeRef || '—';
     const routeId = vehicle.gtfsRouteId || vehicle.routeId || '';
-    const iconPath = transportIconPath(vehicle.type, label, routeId);
     const age = Date.now() / 1000 - (vehicle.timestamp || 0);
     const inactiveClass = age > 60 ? ' inactive' : '';
     const bearing = Number.isFinite(vehicle.bearing) ? vehicle.bearing : 0;
@@ -1405,7 +1404,7 @@ if (modelApi && ['bus', 'tram', 'trolley'].includes(type)) {
     const markerHeight = isMobile ? 33 : 43;
     return L.divIcon({
       className: 'vehicle-marker-wrap',
-      html: `<span class="vehicle-pin${inactiveClass}" style="--line-color:${escapeHTML(color)};--line-text-color:${escapeHTML(textColor)};--bearing:${bearing}deg;width:${markerWidth}px"><span class="vehicle-label"><img class="vehicle-mode-icon" src="${escapeHTML(iconPath)}" alt="" aria-hidden="true"><span class="vehicle-label-text">${escapeHTML(label)}</span></span></span>`,
+      html: `<span class="vehicle-pin${inactiveClass}" style="--line-color:${escapeHTML(color)};--line-text-color:${escapeHTML(textColor)};--bearing:${bearing}deg;width:${markerWidth}px"><span class="vehicle-label"><span class="vehicle-label-text">${escapeHTML(label)}</span></span></span>`,
       iconSize: [markerWidth, markerHeight],
       iconAnchor: [markerWidth / 2, isMobile ? 17 : 22],
       popupAnchor: [0, isMobile ? -16 : -20]
@@ -1776,7 +1775,7 @@ if (modelApi && ['bus', 'tram', 'trolley'].includes(type)) {
 
   function vehicleIconSignature(vehicle) {
     const ageMinutes = Math.floor(Date.now() / 1000 - (vehicle.timestamp || 0)) / 60;
-    return [vehicle.routeRef, vehicle.type, getVehicleColor(vehicle), vehicleTextColor(vehicle), transportIconPath(vehicle.type, vehicle.routeRef, vehicle.gtfsRouteId || vehicle.routeId || ''), vehicle.bearing, (window.innerWidth || 1024) <= 760 ? 'mobile' : 'desktop', ageMinutes >= 1 ? 'inactive' : 'fresh'].join('|');
+    return [vehicle.routeRef, vehicle.type, getVehicleColor(vehicle), vehicleTextColor(vehicle), vehicle.bearing, (window.innerWidth || 1024) <= 760 ? 'mobile' : 'desktop', ageMinutes >= 1 ? 'inactive' : 'fresh'].join('|');
   }
 
   function clearSelectedVehicleRoute() {
