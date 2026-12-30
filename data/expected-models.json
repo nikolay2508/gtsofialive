@@ -994,12 +994,8 @@
       "type": "bus",
       "models": [
         {
-          "model_id": "bmc_procity",
-          "depot_id": "zemlyane_bus"
-        },
-        {
-          "model_id": "mb_conecto_lf",
-          "depot_id": "zemlyane_bus"
+          "depot_id": "zemlyane_bus",
+          "is_bendy": false
         }
       ]
     },
