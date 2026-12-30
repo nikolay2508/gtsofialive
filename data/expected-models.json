@@ -105,6 +105,16 @@
       ]
     },
     {
+      "route_ref": 13,
+      "type": "tram",
+      "models": [
+        {
+          "model_id": "tatra_t6a2b",
+          "depot_id": "banishora"
+        }
+      ]
+    },
+    {
       "route_ref": 15,
       "type": "tram",
       "models": [
@@ -290,76 +300,6 @@
       ]
     },
     {
-      "route_ref": 1,
-      "type": "bus",
-      "models": [
-        {
-          "model_id": "yutong_diesel",
-          "depot_id": "malashevtsi"
-        }
-      ]
-    },
-    {
-      "route_ref": 3,
-      "type": "bus",
-      "models": [
-        {
-          "model_id": "yutong_diesel",
-          "depot_id": "malashevtsi"
-        }
-      ]
-    },
-    {
-      "route_ref": 4,
-      "type": "bus",
-      "models": [
-        {
-          "model_id": "yutong_diesel",
-          "depot_id": "druzhba"
-        }
-      ]
-    },
-    {
-      "route_ref": 5,
-      "type": "bus",
-      "models": [
-        {
-          "depot_id": "malashevtsi",
-          "is_bendy": false
-        }
-      ]
-    },
-    {
-      "route_ref": 6,
-      "type": "bus",
-      "models": [
-        {
-          "model_id": "higer_12m",
-          "depot_id": "iskar_trolley"
-        }
-      ]
-    },
-    {
-      "route_ref": 7,
-      "type": "bus",
-      "models": [
-        {
-          "model_id": "yutong_diesel",
-          "depot_id": "druzhba"
-        }
-      ]
-    },
-    {
-      "route_ref": 8,
-      "type": "bus",
-      "models": [
-        {
-          "depot_id": "druzhba",
-          "is_bendy": false
-        }
-      ]
-    },
-    {
       "route_ref": 9,
       "type": "bus",
       "models": [
@@ -376,16 +316,6 @@
         {
           "model_id": "yutong_diesel",
           "depot_id": "zemlyane_bus"
-        }
-      ]
-    },
-    {
-      "route_ref": 10,
-      "type": "bus",
-      "models": [
-        {
-          "model_id": "yutong_diesel",
-          "depot_id": "druzhba"
         }
       ]
     },
@@ -416,16 +346,6 @@
         {
           "model_id": "bmc_procity",
           "depot_id": "mtk"
-        }
-      ]
-    },
-    {
-      "route_ref": 14,
-      "type": "bus",
-      "models": [
-        {
-          "depot_id": "druzhba",
-          "is_bendy": false
         }
       ]
     },
@@ -531,6 +451,16 @@
     },
     {
       "route_ref": 30,
+      "type": "bus",
+      "models": [
+        {
+          "depot_id": "mtk",
+          "is_bendy": false
+        }
+      ]
+    },
+    {
+      "route_ref": 31,
       "type": "bus",
       "models": [
         {
@@ -876,16 +806,6 @@
       ]
     },
     {
-      "route_ref": 100,
-      "type": "bus",
-      "models": [
-        {
-          "model_id": "higer_9m",
-          "depot_id": "malashevtsi"
-        }
-      ]
-    },
-    {
       "route_ref": 101,
       "type": "bus",
       "models": [
@@ -994,12 +914,88 @@
       "type": "bus",
       "models": [
         {
-          "model_id": "bmc_procity",
-          "depot_id": "zemlyane_bus"
+          "depot_id": "zemlyane_bus",
+          "is_bendy": false
         },
+      ]
+    },
+    {
+      "route_ref": 181,
+      "type": "bus",
+      "models": [
         {
-          "model_id": "mb_conecto_lf",
-          "depot_id": "zemlyane_bus"
+          "model_id": "yutong_diesel",
+          "depot_id": "malashevtsi"
+        }
+      ]
+    },
+    {
+      "route_ref": 183,
+      "type": "bus",
+      "models": [
+        {
+          "model_id": "yutong_diesel",
+          "depot_id": "malashevtsi"
+        }
+      ]
+    },
+    {
+      "route_ref": 184,
+      "type": "bus",
+      "models": [
+        {
+          "model_id": "yutong_diesel",
+          "depot_id": "druzhba"
+        }
+      ]
+    },
+    {
+      "route_ref": 185,
+      "type": "bus",
+      "models": [
+        {
+          "depot_id": "malashevtsi",
+          "is_bendy": false
+        }
+      ]
+    },
+    {
+      "route_ref": 186,
+      "type": "bus",
+      "models": [
+        {
+          "model_id": "higer_12m",
+          "depot_id": "iskar_trolley"
+        }
+      ]
+    },
+    {
+      "route_ref": 187,
+      "type": "bus",
+      "models": [
+        {
+          "model_id": "yutong_diesel",
+          "depot_id": "druzhba"
+        }
+      ]
+    },
+    {
+      "route_ref": 188,
+      "type": "bus",
+      "models": [
+        {
+          "depot_id": "druzhba",
+          "is_bendy": false
+        }
+      ]
+    },
+    {
+      "route_ref": 190,
+      "type": "bus",
+      "models": [
+        {
+          "model_id": "yutong_diesel",
+          "depot_id": "druzhba"
         }
       ]
     },
@@ -1189,6 +1185,16 @@
     },
     {
       "route_ref": 805,
+      "type": "bus",
+      "models": [
+        {
+          "model_id": "karsan_ejest",
+          "depot_id": "zemlyane_bus"
+        }
+      ]
+    },
+    {
+      "route_ref": 806,
       "type": "bus",
       "models": [
         {
