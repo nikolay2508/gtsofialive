@@ -910,8 +910,8 @@
       "type": "bus",
       "models": [
         {
-          "depot_id": "zemlyane_bus",
-          "is_bendy": false
+          "model_id": "higer_9m",
+          "depot_id": "malashevtsi"
         }
       ]
     },
@@ -994,8 +994,7 @@
       "type": "bus",
       "models": [
         {
-          "model_id": "yutong_diesel",
-          "depot_id": "malashevtsi"
+          "depot_id": "zemlyane_bus"
         }
       ]
     },
