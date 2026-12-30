@@ -584,7 +584,7 @@
       "type": "bus",
       "models": [
         {
-          "model_id": "mb_conecto_lf",
+          "model_id": "mb_intouro",
           "depot_id": "zemlyane_bus"
         }
       ]
@@ -994,6 +994,11 @@
       "type": "bus",
       "models": [
         {
+          "model_id": "bmc_procity",
+          "depot_id": "zemlyane_bus"
+        },
+        {
+          "model_id": "mb_conecto_lf",
           "depot_id": "zemlyane_bus"
         }
       ]
